@@ -116,7 +116,7 @@
         <option value="TRIAL">Pilot access</option>
         <option value="PAID">Commercial subscription</option>
       </select>
-      <p class="hint" id="intentHint">Pilot access provisions a 14-day Scale Trial. You can continue to onboarding immediately after verification.</p>
+      <p class="hint" id="intentHint">You can start setting up as soon as your email is confirmed.</p>
 
       <label>Plan <span class="req">*</span></label>
       <select id="planCode" onchange="syncCommercialCopy()">
@@ -125,7 +125,7 @@
         <option value="STARTER_MONTHLY_E2E">Starter</option>
         <option value="ENTERPRISE_CUSTOM_E2E">Enterprise / Custom</option>
       </select>
-      <p class="hint" id="planHint">This plan is recorded as your intended commercial path after the trial. It does not replace the trial subscription.</p>
+      <p class="hint" id="planHint">The plan you expect to use. We note it for later.</p>
 
       <div id="billingCycleBlock" class="hidden">
         <label>Billing cycle <span class="req">*</span></label>
@@ -142,7 +142,7 @@
         <option value="COLOADER">Co-loader</option>
         <option value="COLOADER_AND_COURIER">Courier + Co-loader</option>
       </select>
-      <p class="hint">This is locked after workspace creation because it controls pricing, entitlements, modules, onboarding milestones, and workspace visibility.</p>
+      <p class="hint">This cannot be changed after your workspace is created, because it decides your prices, features and setup steps.</p>
 
       <button class="btn" id="btnInitiate" onclick="doInitiate()">Start pilot signup</button>
       <div class="msg" id="msg1"></div>
@@ -165,7 +165,7 @@
     <!-- STEP 3: PASSWORD -->
     <section id="step-password" class="hidden">
       <h1>Set your password</h1>
-      <p class="sub">This secures your tenant admin account.</p>
+      <p class="sub">This secures your admin account.</p>
 
       <label>Password <span class="req">*</span></label>
       <input id="password" type="password" placeholder="At least 8 characters" autocomplete="new-password">
@@ -181,8 +181,7 @@
     <section id="step-done" class="hidden" style="text-align:center">
       <div class="success-ico">&#10003;</div>
       <h1 id="doneTitle">Workspace created</h1>
-      <p class="sub" id="doneSub">Your tenant is provisioned and your admin account is ready. Continue to the app to finish onboarding.</p>
-      <p class="hint" id="tenantLine"></p>
+      <p class="sub" id="doneSub">Your workspace is ready. Continue to finish onboarding.</p>
       <button class="btn hidden" id="btnGo" onclick="goToApp()" disabled>Continue to onboarding</button>
       <div class="msg" id="msgDone"></div>
     </section>
@@ -281,8 +280,8 @@
     } else {
       $("formTitle").textContent = "Create your NEXOS account";
       $("formSub").textContent = "Enter your work email. We'll send a code to confirm it.";
-      $("intentHint").textContent = "Pilot access provisions a 14-day Scale Trial. You can continue to onboarding immediately after verification.";
-      $("planHint").textContent = "This plan is recorded as your intended commercial path after the trial. It does not replace the trial subscription.";
+      $("intentHint").textContent = "You can start setting up as soon as your email is confirmed.";
+      $("planHint").textContent = "The plan you expect to use. We note it for later.";
       $("btnInitiate").textContent = "Start pilot signup";
       $("btnComplete").textContent = "Create my workspace";
     }
@@ -367,13 +366,12 @@
     busy("btnComplete", true);
     try {
       var data = await post("/signup/complete", { signupSessionId: state.sessionId, password: pw });
-      $("tenantLine").textContent = "Tenant " + (data.tenantCode || data.tenantId || "");
       show("step-done"); setDots(3);
 
       if (backendAccessReady(data)) {
         state.result = data;
         $("doneTitle").textContent = "Workspace created";
-        $("doneSub").textContent = "Your pilot workspace is access-ready. Continue to the app to finish onboarding.";
+        $("doneSub").textContent = "Your workspace is ready. Continue to finish onboarding.";
         $("btnGo").classList.remove("hidden");
         $("btnGo").disabled = false;
         msg("msgDone", "", "");
@@ -384,11 +382,11 @@
         if (data.signupOutcome === "REVIEW_PENDING" || data.nextAction === "AWAIT_REVIEW") {
           $("doneTitle").textContent = "Request received";
           $("doneSub").textContent = "Your Enterprise / Custom access is pending review. Workspace onboarding will not open until access is approved.";
-          msg("msgDone", "Review required. No app tokens were issued.", "ok");
+          msg("msgDone", "Access opens after the review.", "ok");
         } else {
           $("doneTitle").textContent = "Request received";
           $("doneSub").textContent = "Your commercial subscription is recorded. Workspace onboarding will not open until payment is confirmed.";
-          msg("msgDone", "Payment required. No app tokens were issued.", "ok");
+          msg("msgDone", "Access opens after payment.", "ok");
         }
       }
     } catch (e) {
