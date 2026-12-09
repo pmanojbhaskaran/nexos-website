@@ -1,0 +1,11 @@
+# nexos-website image: only the HTML pages and public/ are used; everything else stays out.
+*
+!*.html
+!public
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/.git
+**/*.ps1
+**/*.json
