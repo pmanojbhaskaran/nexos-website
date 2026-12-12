@@ -193,9 +193,12 @@
   "use strict";
   var isLocal = location.hostname === "localhost" || location.hostname === "127.0.0.1";
   var params = new URLSearchParams(location.search);
-  // API + app bases are env-detectable and overridable via ?api= / ?app= for testing.
-  var API_BASE = params.get("api") || (isLocal ? "http://localhost:3001/api" : "https://api.nexos.co.in/api");
-  var APP_BASE = params.get("app") || (isLocal ? "http://localhost:3000" : "https://app.nexos.co.in");
+  // SAFE-NET (F1-BL-30): the ?api= / ?app= test switches work ONLY on a laptop (localhost / 127.0.0.1). On a real
+  // host they are ignored, so a link can never send a person's new sign-in tokens to another site.
+  // staging.nexos.co.in talks to the staging API and app; every other real host to the live ones.
+  var isStaging = location.hostname === "staging.nexos.co.in";
+  var API_BASE = (isLocal && params.get("api")) || (isLocal ? "http://localhost:3001/api" : isStaging ? "https://api-staging.nexos.co.in/api" : "https://api.nexos.co.in/api");
+  var APP_BASE = (isLocal && params.get("app")) || (isLocal ? "http://localhost:3000" : isStaging ? "https://app-staging.nexos.co.in" : "https://app.nexos.co.in");
 
   var state = { sessionId: null, email: null, result: null };
 
