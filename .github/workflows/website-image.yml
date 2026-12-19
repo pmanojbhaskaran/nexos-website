@@ -1,0 +1,112 @@
+# Builds the NEXOS staging website image (CL2 Dockerfile: nginx, static files only, non-root) on GitHub's Linux
+# machine and, only when asked, stores it in Amazon ECR (Mumbai), like api-image and web-image (SIGNUP-STAGING,
+# hosting Option 1, PM 323). Started by hand only. The live www (main) is never built or changed by this file.
+# No outside actions are used (only git, docker and aws, already on the machine), so there is nothing to pin.
+# No secret in this file. AWS: a short-lived role through GitHub's own sign-in (OIDC), no stored key.
+# The role and repository names are repository VARIABLES: AWS_ECR_PUSH_ROLE_ARN, AWS_ECR_REPOSITORY (nexos/website).
+# An image is tagged only with the full commit SHA. ECR refuses the same tag twice; that is expected.
+name: website-image (staging)
+
+on:
+  workflow_dispatch:
+    inputs:
+      registry:
+        description: "none = build and checks only; ecr = also store the image (develop only)"
+        type: choice
+        options: [none, ecr]
+        default: none
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: nexos-website:${{ github.sha }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Refuse to store an image from any branch except develop
+        if: inputs.registry == 'ecr' && github.ref != 'refs/heads/develop'
+        run: |
+          echo "Only develop may store an image."
+          exit 1
+
+      - name: Get the website code at this commit
+        env:
+          SITE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The token goes in memory only, never into the git settings.
+          header="$(printf 'x-access-token:%s' "$SITE_TOKEN" | base64 -w0)"
+          echo "::add-mask::$header"
+          git init -q nexos-website
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="Authorization: Basic $header" GIT_TERMINAL_PROMPT=0 \
+            git -C nexos-website fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git -C nexos-website checkout -q --detach FETCH_HEAD
+          [ "$(git -C nexos-website rev-parse HEAD)" = "$GITHUB_SHA" ]
+
+      - name: Build the image
+        run: |
+          set -euo pipefail
+          DOCKER_BUILDKIT=1 docker build --pull -t "$IMAGE" nexos-website
+
+      - name: Check the image (not root, pages only, answers, the sign-up page has the mobile step)
+        run: |
+          set -euo pipefail
+          uid="$(docker run --rm --entrypoint id "$IMAGE" -u)"
+          echo "runs as user $uid"
+          [ "$uid" != "0" ]
+          found="$(docker run --rm --entrypoint find "$IMAGE" /usr/share/nginx/html -type f \
+            \( -name '.env' -o -name '.env.*' -o -name '*.pem' -o -name '*.key' -o -path '*/.git/*' -o -name '*.ps1' \) -print)"
+          [ -z "$found" ] || { echo "file that must not be in the image:"; echo "$found"; exit 1; }
+          docker run -d --name website-check -p 127.0.0.1:8080:8080 "$IMAGE" >/dev/null
+          code=000
+          for _ in $(seq 1 30); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/signup.html || true)"
+            [ "$code" = "200" ] && break
+            sleep 2
+          done
+          page="$(curl -s http://127.0.0.1:8080/signup.html || true)"
+          docker rm -f website-check >/dev/null
+          echo "sign-up page answered $code"
+          [ "$code" = "200" ]
+          grep -q 'Check your mobile number' <<<"$page" || { echo "the sign-up page has no mobile step"; exit 1; }
+
+      - name: Store the image in Amazon ECR
+        if: inputs.registry == 'ecr'
+        env:
+          AWS_REGION: ap-south-1
+          AWS_ROLE_ARN: ${{ vars.AWS_ECR_PUSH_ROLE_ARN }}
+          AWS_ROLE_SESSION_NAME: nexos-website-image
+          REPOSITORY: ${{ vars.AWS_ECR_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          [ -n "$AWS_ROLE_ARN" ] && [ -n "$REPOSITORY" ] || { echo "The two repository variables are not set."; exit 1; }
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # GitHub's short-lived sign-in proof; the aws command exchanges it for the role by itself.
+          export AWS_WEB_IDENTITY_TOKEN_FILE="$RUNNER_TEMP/aws-sign-in"
+          trap 'rm -f "$AWS_WEB_IDENTITY_TOKEN_FILE"' EXIT
+          umask 077
+          curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -er .value > "$AWS_WEB_IDENTITY_TOKEN_FILE"
+          account="$(aws sts get-caller-identity --query Account --output text)"
+          echo "::add-mask::$account"
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker tag "$IMAGE" "$registry/$REPOSITORY:$GITHUB_SHA"
+          docker push -q "$registry/$REPOSITORY:$GITHUB_SHA" >/dev/null
+          docker logout "$registry" >/dev/null
+          echo "stored $REPOSITORY:$GITHUB_SHA"

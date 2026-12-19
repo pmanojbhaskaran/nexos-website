@@ -53,7 +53,11 @@
   .btn:disabled{opacity:.55;cursor:not-allowed;transform:none;box-shadow:none}
   .ghost{background:transparent;border:1.5px solid var(--line);color:var(--ink);margin-top:12px}
   .ghost:hover{background:var(--teal-soft);border-color:var(--muted);transform:none;box-shadow:none}
-  .msg{margin-top:16px;padding:11px 13px;border-radius:10px;font-size:13px;display:none}
+  .msg{margin-top:16px;padding:11px 13px;border-radius:10px;font-size:13px;display:none;white-space:pre-line}
+  .field-err{font-size:12px;color:var(--err);margin:6px 0 0;display:none}
+  .field-err.on{display:block}
+  input.bad,select.bad{border-color:var(--err)}
+  .ghost:disabled{background:transparent}
   .msg.err{display:block;background:rgba(161,44,123,.08);border:1px solid rgba(161,44,123,.3);color:var(--err)}
   .msg.ok{display:block;background:rgba(67,122,34,.08);border:1px solid rgba(67,122,34,.3);color:var(--ok)}
   .hint{font-size:12px;color:var(--muted);margin-top:6px}
@@ -75,6 +79,7 @@
       <div class="dot on" id="d1"></div>
       <div class="dot" id="d2"></div>
       <div class="dot" id="d3"></div>
+      <div class="dot" id="d4"></div>
     </div>
 
     <!-- STEP 1: ACCOUNT -->
@@ -82,23 +87,32 @@
       <h1 id="formTitle">Create your NEXOS account</h1>
       <p class="sub" id="formSub">Enter your work email. We'll send a code to confirm it.</p>
 
-      <label>Company legal name <span class="req">*</span></label>
+      <label for="yourName">Your name <span class="req">*</span></label>
+      <input id="yourName" type="text" placeholder="Your full name" autocomplete="name" maxlength="100">
+      <p class="field-err" id="err-yourName"></p>
+
+      <label for="legalName">Company legal name <span class="req">*</span></label>
       <input id="legalName" type="text" placeholder="Acme Logistics Pvt Ltd" autocomplete="organization">
+      <p class="field-err" id="err-legalName"></p>
 
-      <label>Workspace display name <span class="req">*</span></label>
+      <label for="displayName">Workspace display name <span class="req">*</span></label>
       <input id="displayName" type="text" placeholder="Acme Logistics">
+      <p class="field-err" id="err-displayName"></p>
 
-      <label>Trade / brand name</label>
+      <label for="brandName">Trade / brand name</label>
       <input id="brandName" type="text" placeholder="Acme Express (optional)">
+      <p class="field-err" id="err-brandName"></p>
       <p class="hint">Shown to your customers. Stored on your legal entity.</p>
 
-      <label>Work email <span class="req">*</span></label>
+      <label for="email">Work email <span class="req">*</span></label>
       <input id="email" type="email" placeholder="you@company.com" autocomplete="email">
+      <p class="field-err" id="err-email"></p>
 
       <div class="row">
         <div>
-          <label>Mobile (India)</label>
-          <input id="phone" type="tel" placeholder="9876543210" inputmode="numeric">
+          <label for="phone">Mobile (India) <span class="req">*</span></label>
+          <input id="phone" type="tel" placeholder="9876543210" inputmode="numeric" autocomplete="tel-national">
+          <p class="field-err" id="err-phone"></p>
         </div>
         <div>
           <label>Business size <span class="req">*</span></label>
@@ -116,7 +130,8 @@
         <option value="TRIAL">Pilot access</option>
         <option value="PAID">Commercial subscription</option>
       </select>
-      <p class="hint" id="intentHint">You can start setting up as soon as your email is confirmed.</p>
+      <p class="field-err" id="err-commercialIntent"></p>
+      <p class="hint" id="intentHint">You can start setting up as soon as your email and your mobile number are checked.</p>
 
       <label>Plan <span class="req">*</span></label>
       <select id="planCode" onchange="syncCommercialCopy()">
@@ -125,6 +140,7 @@
         <option value="STARTER_MONTHLY_E2E">Starter</option>
         <option value="ENTERPRISE_CUSTOM_E2E">Enterprise / Custom</option>
       </select>
+      <p class="field-err" id="err-planCode"></p>
       <p class="hint" id="planHint">The plan you expect to use. We note it for later.</p>
 
       <div id="billingCycleBlock" class="hidden">
@@ -134,6 +150,7 @@
           <option value="MONTHLY">Monthly</option>
           <option value="ANNUAL">Annual</option>
         </select>
+        <p class="field-err" id="err-billingCycle"></p>
       </div>
       <label>Business type <span class="req">*</span></label>
       <select id="businessTypeCode">
@@ -142,6 +159,7 @@
         <option value="COLOADER">Co-loader</option>
         <option value="COLOADER_AND_COURIER">Courier + Co-loader</option>
       </select>
+      <p class="field-err" id="err-businessTypeCode"></p>
       <p class="hint">This cannot be changed after your workspace is created, because it decides your prices, features and setup steps.</p>
 
       <button class="btn" id="btnInitiate" onclick="doInitiate()">Start pilot signup</button>
@@ -154,30 +172,65 @@
       <h1>Verify your email</h1>
       <p class="sub">We sent a 6-digit code to <strong id="otpEmail"></strong>. Enter it below.</p>
 
-      <label>Verification code <span class="req">*</span></label>
-      <input id="otp" class="otp" type="text" maxlength="6" inputmode="numeric" placeholder="000000">
+      <label for="otp">Verification code <span class="req">*</span></label>
+      <input id="otp" class="otp" type="text" maxlength="6" inputmode="numeric" placeholder="000000" autocomplete="one-time-code">
+      <p class="field-err" id="err-otp"></p>
 
       <button class="btn" id="btnVerify" onclick="doVerify()">Verify email</button>
       <button class="btn ghost" id="btnResend" onclick="doResend()">Resend code</button>
       <div class="msg" id="msg2"></div>
     </section>
 
-    <!-- STEP 3: PASSWORD -->
+    <!-- STEP 3: MOBILE CODE (SIGNUP-STAGING W1, PM 323/324). The company is created only after both codes are checked. -->
+    <section id="step-mobile" class="hidden">
+      <h1>Check your mobile number</h1>
+      <p class="sub hidden" id="mobileSub">We sent a 6-digit code by SMS to <strong id="mobileMasked"></strong>. It is valid for 10 minutes.</p>
+
+      <div id="mobileCodeBlock">
+        <label for="mobileOtp">Code from the SMS <span class="req">*</span></label>
+        <input id="mobileOtp" class="otp" type="text" maxlength="6" inputmode="numeric" placeholder="000000" autocomplete="one-time-code">
+        <p class="field-err" id="err-mobileOtp"></p>
+
+        <button class="btn" id="btnMobileVerify" onclick="doMobileVerify()">Check code</button>
+        <button class="btn ghost" id="btnMobileResend" onclick="doMobileResend()">Send a new code</button>
+        <p class="hint" id="mobileCodesLeft"></p>
+        <p class="foot"><a href="#" id="lnkChangeMobile" onclick="showChangeMobile();return false;">Change mobile number</a></p>
+      </div>
+
+      <div id="mobileChangeBlock" class="hidden">
+        <label for="mobileNew">Mobile (India) <span class="req">*</span></label>
+        <input id="mobileNew" type="tel" placeholder="9876543210" inputmode="numeric" autocomplete="tel-national">
+        <p class="field-err" id="err-mobileNew"></p>
+        <button class="btn" id="btnMobileSendNew" onclick="doMobileSendNew()">Send a new code</button>
+      </div>
+
+      <div id="mobileDoneBlock" class="hidden">
+        <div class="msg ok" id="mobileChecked"></div>
+        <button class="btn" id="btnMobileContinue" onclick="goPassword()">Continue to plan</button>
+      </div>
+
+      <p class="hint">The company is created only after both your email and your mobile number are checked.</p>
+      <div class="msg" id="msgM"></div>
+    </section>
+
+    <!-- STEP 4: PASSWORD -->
     <section id="step-password" class="hidden">
       <h1>Set your password</h1>
       <p class="sub">This secures your admin account.</p>
 
-      <label>Password <span class="req">*</span></label>
+      <label for="password">Password <span class="req">*</span></label>
       <input id="password" type="password" placeholder="At least 8 characters" autocomplete="new-password">
+      <p class="field-err" id="err-password"></p>
 
-      <label>Confirm password <span class="req">*</span></label>
+      <label for="confirm">Confirm password <span class="req">*</span></label>
       <input id="confirm" type="password" placeholder="Re-enter password" autocomplete="new-password">
+      <p class="field-err" id="err-confirm"></p>
 
       <button class="btn" id="btnComplete" onclick="doComplete()">Create my workspace</button>
       <div class="msg" id="msg3"></div>
     </section>
 
-    <!-- STEP 4: DONE -->
+    <!-- STEP 5: DONE -->
     <section id="step-done" class="hidden" style="text-align:center">
       <div class="success-ico">&#10003;</div>
       <h1 id="doneTitle">Workspace created</h1>
@@ -200,17 +253,65 @@
   var API_BASE = (isLocal && params.get("api")) || (isLocal ? "http://localhost:3001/api" : isStaging ? "https://api-staging.nexos.co.in/api" : "https://api.nexos.co.in/api");
   var APP_BASE = (isLocal && params.get("app")) || (isLocal ? "http://localhost:3000" : isStaging ? "https://app-staging.nexos.co.in" : "https://app.nexos.co.in");
 
-  var state = { sessionId: null, email: null, result: null };
+  var state = { sessionId: null, email: null, phone: null, result: null, mobileExpiresAt: 0, waitUntil: 0, waitTimer: null };
 
   window.goApp = function (path) { window.location.href = APP_BASE + (path || "/"); };
 
   function $(id) { return document.getElementById(id); }
   function show(id) {
-    ["step-account", "step-otp", "step-password", "step-done"].forEach(function (s) {
+    ["step-account", "step-otp", "step-mobile", "step-password", "step-done"].forEach(function (s) {
       $(s).classList.toggle("hidden", s !== id);
     });
   }
-  function setDots(n) { ["d1", "d2", "d3"].forEach(function (d, i) { $(d).classList.toggle("on", i < n); }); }
+  function setDots(n) { ["d1", "d2", "d3", "d4"].forEach(function (d, i) { $(d).classList.toggle("on", i < n); }); }
+
+  // D40: every field error shows under its field AND at the bottom next to the button.
+  function fieldErr(field, text) {
+    var e = $("err-" + field), input = $(field);
+    if (e) { e.textContent = text || ""; e.classList.toggle("on", !!text); }
+    if (input) input.classList.toggle("bad", !!text);
+  }
+  function clearFieldErrs(fields) { fields.forEach(function (f) { fieldErr(f, ""); }); }
+  function showErrs(msgId, errs) {
+    // errs: [[field or null, text], ...]; the first field with an error gets the focus.
+    var lines = [];
+    errs.forEach(function (x) { if (x[0]) fieldErr(x[0], x[1]); if (lines.indexOf(x[1]) < 0) lines.push(x[1]); });
+    msg(msgId, lines.join("\n"), "err");
+    for (var i = 0; i < errs.length; i++) { if (errs[i][0] && $(errs[i][0])) { $(errs[i][0]).focus(); break; } }
+  }
+
+  // "Your name": the same rules and the same plain words as the API (signup-your-name.ts, D74).
+  var YOUR_NAME_WORDS = {
+    required: "Your name is required.",
+    tooLong: "Your name can be at most 100 characters.",
+    letters: "Your name can have letters, spaces, dots, hyphens and apostrophes only."
+  };
+  var NAME_OK = (function () { try { return new RegExp("^[\\p{L}\\p{M} .'-]+$", "u"); } catch (e) { return null; } })();
+  function yourNameError(v) {
+    if (!v) return YOUR_NAME_WORDS.required;
+    if (v.length > 100) return YOUR_NAME_WORDS.tooLong;
+    if (NAME_OK && !NAME_OK.test(v)) return YOUR_NAME_WORDS.letters;
+    return "";
+  }
+
+  // Mobile: the 10 digits only (+91 / 91 / 0 in front removed), starting 6-9, as the API keeps it.
+  var MOBILE_WORDS = "Enter a valid 10-digit Indian mobile number.";
+  function mobile10(raw) {
+    var d = String(raw || "").replace(/\D/g, "");
+    if (d.length === 12 && d.indexOf("91") === 0) d = d.slice(2);
+    else if (d.length === 11 && d.charAt(0) === "0") d = d.slice(1);
+    return /^[6-9]\d{9}$/.test(d) ? d : null;
+  }
+  function maskMobile(d) { return "+91 " + d.slice(0, 2) + "xxx x" + d.slice(6); }
+
+  // Mobile code words (Founder wording, PM 324).
+  var M_WORDS = {
+    wrong: function (n) { return "This code is not right. Check the SMS and try again. " + n + (n === 1 ? " try" : " tries") + " left."; },
+    expired: "This code has expired. Send a new code.",
+    left: function (n) { return n + (n === 1 ? " new code" : " new codes") + " left for this sign-up."; },
+    checked: function (d) { return "Mobile number checked: " + maskMobile(d) + "."; },
+    enterCode: "Enter the 6-digit code from the SMS."
+  };
   function msg(el, text, kind) {
     var m = $(el);
     m.textContent = text || "";
@@ -252,8 +353,29 @@
       throw new Error("Could not reach the server. Please check your connection and try again.");
     }
     try { json = await res.json(); } catch (e) { json = null; }
-    if (!res.ok) throw new Error(errorMessage(json, "Request failed (HTTP " + res.status + ")"));
+    if (!res.ok) {
+      var err = new Error(errorMessage(json, "Request failed (HTTP " + res.status + ")"));
+      err.code = json && json.errors && json.errors.length ? json.errors[0].code : null;
+      err.status = res.status;
+      throw err;
+    }
     return unwrap(json);
+  }
+
+  // A refusal from the API, placed under the field it is about (and at the bottom).
+  var CODE_FIELD = {
+    SIGNUP_INVALID_YOUR_NAME: "yourName", SIGNUP_INVALID_PHONE: "phone", SIGNUP_INVALID_BRAND_NAME: "brandName",
+    SIGNUP_INVALID_BUSINESS_TYPE: "businessTypeCode", SIGNUP_INVALID_PLAN_CODE: "planCode",
+    SIGNUP_INVALID_COMMERCIAL_INTENT: "commercialIntent", SIGNUP_BILLING_CYCLE_REQUIRED: "billingCycle",
+    SIGNUP_INVALID_BILLING_CYCLE: "billingCycle"
+  };
+  function fieldForCode(code) {
+    if (!code) return null;
+    if (CODE_FIELD[code]) return CODE_FIELD[code];
+    if (/EMAIL/.test(code)) return "email";
+    if (/LEGAL_NAME/.test(code)) return "legalName";
+    if (/DISPLAY_NAME/.test(code)) return "displayName";
+    return null;
   }
 
   window.syncCommercialCopy = function () {
@@ -283,7 +405,7 @@
     } else {
       $("formTitle").textContent = "Create your NEXOS account";
       $("formSub").textContent = "Enter your work email. We'll send a code to confirm it.";
-      $("intentHint").textContent = "You can start setting up as soon as your email is confirmed.";
+      $("intentHint").textContent = "You can start setting up as soon as your email and your mobile number are checked.";
       $("planHint").textContent = "The plan you expect to use. We note it for later.";
       $("btnInitiate").textContent = "Start pilot signup";
       $("btnComplete").textContent = "Create my workspace";
@@ -292,23 +414,33 @@
   window.syncCommercialIntent = window.syncCommercialCopy;
   window.doInitiate = async function () {
     msg("msg1", "", "");
+    var ACCOUNT_FIELDS = ["yourName", "legalName", "displayName", "brandName", "email", "phone", "commercialIntent", "planCode", "billingCycle", "businessTypeCode"];
+    clearFieldErrs(ACCOUNT_FIELDS);
+    var errs = [];
+    var yourName = $("yourName").value.trim().replace(/\s+/g, " ");
     var legalName = $("legalName").value.trim();
     var displayName = $("displayName").value.trim();
     var email = $("email").value.trim();
-    if (legalName.length < 2) return msg("msg1", "Enter your company legal name.", "err");
-    if (displayName.length < 2) return msg("msg1", "Enter a workspace display name.", "err");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return msg("msg1", "Enter a valid work email.", "err");
+    var nameErr = yourNameError(yourName);
+    if (nameErr) errs.push(["yourName", nameErr]);
+    if (legalName.length < 2) errs.push(["legalName", "Enter your company legal name."]);
+    if (displayName.length < 2) errs.push(["displayName", "Enter a workspace display name."]);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errs.push(["email", "Enter a valid work email."]);
+    var phone = mobile10($("phone").value);
+    if (!phone) errs.push(["phone", MOBILE_WORDS]);
     var commercialIntent = $("commercialIntent").value;
-    if (["TRIAL", "PAID"].indexOf(commercialIntent) < 0) return msg("msg1", "Select pilot access or commercial subscription.", "err");
+    if (["TRIAL", "PAID"].indexOf(commercialIntent) < 0) errs.push(["commercialIntent", "Select pilot access or commercial subscription."]);
     var planCode = $("planCode").value;
-    if (["STARTER_MONTHLY_E2E", "GROWTH_MONTHLY_E2E", "SCALE_MONTHLY_E2E", "ENTERPRISE_CUSTOM_E2E"].indexOf(planCode) < 0) return msg("msg1", "Select a valid plan.", "err");
+    if (["STARTER_MONTHLY_E2E", "GROWTH_MONTHLY_E2E", "SCALE_MONTHLY_E2E", "ENTERPRISE_CUSTOM_E2E"].indexOf(planCode) < 0) errs.push(["planCode", "Select a valid plan."]);
     var billingCycle = $("billingCycle").value;
-    if (commercialIntent === "PAID" && ["MONTHLY", "ANNUAL"].indexOf(billingCycle) < 0) return msg("msg1", "Select a billing cycle for commercial subscription.", "err");
-    if (commercialIntent === "TRIAL" && billingCycle) return msg("msg1", "Billing cycle is only required for commercial subscription.", "err");
+    if (commercialIntent === "PAID" && ["MONTHLY", "ANNUAL"].indexOf(billingCycle) < 0) errs.push(["billingCycle", "Select a billing cycle for commercial subscription."]);
+    if (commercialIntent === "TRIAL" && billingCycle) errs.push(["billingCycle", "Billing cycle is only required for commercial subscription."]);
     var businessTypeCode = $("businessTypeCode").value;
-    if (["COURIER", "COLOADER", "COLOADER_AND_COURIER"].indexOf(businessTypeCode) < 0) return msg("msg1", "Select your business type.", "err");
+    if (["COURIER", "COLOADER", "COLOADER_AND_COURIER"].indexOf(businessTypeCode) < 0) errs.push(["businessTypeCode", "Select your business type."]);
+    if (errs.length) return showErrs("msg1", errs);
 
     var payload = {
+      yourName: yourName,
       email: email,
       legalName: legalName,
       displayName: displayName,
@@ -321,33 +453,129 @@
     if (commercialIntent === "PAID") payload.billingCycle = billingCycle;
     var brand = $("brandName").value.trim();
     if (brand) { payload.brandName = brand; payload.useBrandNameForDisplay = false; }
-    var phone = $("phone").value.replace(/\D/g, "");
-    if (phone) payload.phone = phone;
+    payload.phone = phone;
 
     busy("btnInitiate", true);
     try {
       var data = await post("/signup/initiate", payload);
       state.sessionId = data.signupSessionId;
       state.email = email;
+      state.phone = phone;
       $("otpEmail").textContent = email;
       show("step-otp"); setDots(2);
     } catch (e) {
-      msg("msg1", e.message, "err");
+      showErrs("msg1", [[fieldForCode(e.code), e.message]]);
     } finally { busy("btnInitiate", false); }
   };
 
   window.doVerify = async function () {
     msg("msg2", "", "");
+    fieldErr("otp", "");
     var otp = $("otp").value.trim();
-    if (otp.length < 6) return msg("msg2", "Enter the 6-digit code.", "err");
+    if (otp.length < 6) return showErrs("msg2", [["otp", "Enter the 6-digit code."]]);
     busy("btnVerify", true);
     try {
       await post("/signup/otp/verify", { signupSessionId: state.sessionId, otp: otp });
-      show("step-password"); setDots(3);
+      show("step-mobile"); setDots(3);
+      sendMobileCode(state.phone);
     } catch (e) {
-      msg("msg2", e.message, "err");
+      showErrs("msg2", [["otp", e.message]]);
     } finally { busy("btnVerify", false); }
   };
+
+  // ---- Mobile code (SIGNUP-STAGING W1) ----
+  function mobileClearErrs() { msg("msgM", "", ""); clearFieldErrs(["mobileOtp", "mobileNew"]); }
+  function waitTick() {
+    var b = $("btnMobileResend"), b2 = $("btnMobileSendNew");
+    var left = Math.ceil((state.waitUntil - Date.now()) / 1000);
+    if (left > 0) {
+      var t = "Send a new code in " + Math.floor(left / 60) + ":" + ("0" + (left % 60)).slice(-2);
+      b.disabled = true; b.textContent = t; b2.disabled = true; b2.textContent = t;
+    } else {
+      clearInterval(state.waitTimer); state.waitTimer = null;
+      b.disabled = false; b.textContent = "Send a new code"; b2.disabled = false; b2.textContent = "Send a new code";
+    }
+  }
+  function startWait(seconds) {
+    state.waitUntil = Date.now() + seconds * 1000;
+    if (state.waitTimer) clearInterval(state.waitTimer);
+    state.waitTimer = setInterval(waitTick, 1000);
+    waitTick();
+  }
+  function showCodeBlock() {
+    $("mobileCodeBlock").classList.remove("hidden");
+    $("mobileChangeBlock").classList.add("hidden");
+    $("mobileDoneBlock").classList.add("hidden");
+  }
+  async function sendMobileCode(phone, errField) {
+    mobileClearErrs();
+    $("btnMobileResend").disabled = true; $("btnMobileSendNew").disabled = true;
+    try {
+      var data = await post("/signup/phone/send-otp", { signupSessionId: state.sessionId, phone: phone, countryCode: "+91" });
+      state.phone = phone;
+      state.mobileExpiresAt = data && data.otpExpiresAt ? Date.parse(data.otpExpiresAt) : Date.now() + 10 * 60 * 1000;
+      $("mobileMasked").textContent = maskMobile(phone);
+      $("mobileSub").classList.remove("hidden");
+      var n = data && typeof data.codesLeft === "number" ? data.codesLeft : null;
+      $("mobileCodesLeft").textContent = n === null ? "" : M_WORDS.left(n);
+      $("mobileOtp").value = "";
+      showCodeBlock();
+      startWait(60);
+      $("mobileOtp").focus();
+    } catch (e) {
+      var m = e.message;
+      if (e.code === "SIGNUP_OTP_COOLDOWN") {
+        var s = parseInt((/(\d+)\s*s/.exec(m) || [])[1], 10);
+        startWait(s > 0 ? s : 60);
+        return;
+      }
+      // The API counts a code it reserved even when the SMS partner did not take it, so the wait starts again;
+      // with SMS switched off nothing was reserved, so no wait.
+      if (e.code === "SIGNUP_SMS_NOT_SENT") startWait(60); else waitTick();
+      showErrs("msgM", [[errField || null, m]]);
+    }
+  }
+  window.doMobileResend = function () { sendMobileCode(state.phone); };
+  window.showChangeMobile = function () {
+    mobileClearErrs();
+    $("mobileCodeBlock").classList.add("hidden");
+    $("mobileChangeBlock").classList.remove("hidden");
+    $("mobileNew").value = "";
+    $("mobileNew").focus();
+  };
+  window.doMobileSendNew = function () {
+    mobileClearErrs();
+    var p = mobile10($("mobileNew").value);
+    if (!p) return showErrs("msgM", [["mobileNew", MOBILE_WORDS]]);
+    sendMobileCode(p, "mobileNew");
+  };
+  window.doMobileVerify = async function () {
+    mobileClearErrs();
+    var otp = $("mobileOtp").value.trim();
+    if (!/^\d{6}$/.test(otp)) return showErrs("msgM", [["mobileOtp", M_WORDS.enterCode]]);
+    if (state.mobileExpiresAt && Date.now() > state.mobileExpiresAt) return showErrs("msgM", [["mobileOtp", M_WORDS.expired]]);
+    busy("btnMobileVerify", true);
+    try {
+      await post("/signup/phone/verify", { signupSessionId: state.sessionId, otp: otp });
+      if (state.waitTimer) { clearInterval(state.waitTimer); state.waitTimer = null; }
+      $("mobileCodeBlock").classList.add("hidden");
+      $("mobileChangeBlock").classList.add("hidden");
+      $("mobileSub").classList.add("hidden");
+      $("mobileChecked").textContent = M_WORDS.checked(state.phone);
+      $("mobileDoneBlock").classList.remove("hidden");
+      $("btnMobileContinue").focus();
+    } catch (e) {
+      var words = e.message;
+      if (e.code === "SIGNUP_OTP_INCORRECT") {
+        var left = parseInt((/(\d+)/.exec(e.message) || [])[1], 10);
+        words = left > 0 ? M_WORDS.wrong(left) : M_WORDS.expired;
+      } else if (e.code === "SIGNUP_NO_ACTIVE_OTP" || e.code === "SIGNUP_OTP_MAX_ATTEMPTS") {
+        words = M_WORDS.expired;
+      }
+      showErrs("msgM", [["mobileOtp", words]]);
+    } finally { busy("btnMobileVerify", false); }
+  };
+  window.goPassword = function () { show("step-password"); setDots(4); $("password").focus(); };
 
   window.doResend = async function () {
     msg("msg2", "", "");
@@ -362,10 +590,11 @@
 
   window.doComplete = async function () {
     msg("msg3", "", "");
+    clearFieldErrs(["password", "confirm"]);
     var pw = $("password").value;
     var cf = $("confirm").value;
-    if (pw.length < 8) return msg("msg3", "Password must be at least 8 characters.", "err");
-    if (pw !== cf) return msg("msg3", "Passwords do not match.", "err");
+    if (pw.length < 8) return showErrs("msg3", [["password", "Password must be at least 8 characters."]]);
+    if (pw !== cf) return showErrs("msg3", [["confirm", "Passwords do not match."]]);
     busy("btnComplete", true);
     try {
       var data = await post("/signup/complete", { signupSessionId: state.sessionId, password: pw });
@@ -415,6 +644,12 @@
     frag.set("source", "signup");
     window.location.href = APP_BASE + "/onboarding#" + frag.toString();
   };
+  // SIGNUP-STAGING (PM 323): staging has no payments yet, so it offers pilot (TRIAL) access only.
+  if (isStaging) {
+    var paid = document.querySelector('#commercialIntent option[value="PAID"]');
+    if (paid) paid.parentNode.removeChild(paid);
+    $("commercialIntent").value = "TRIAL";
+  }
   syncCommercialCopy();
 })();
 </script>
