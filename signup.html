@@ -333,7 +333,7 @@
     return intent === "PAID" && plan !== "ENTERPRISE_CUSTOM_E2E";
   }
   function backendAccessReady(data) {
-    return !!(data && data.accessReady === true && data.accessToken && data.refreshToken);
+    return !!(data && data.accessReady === true);
   }
   function errorMessage(json, fallback) {
     if (json && json.errors && json.errors.length) return json.errors[0].message || fallback;
@@ -626,8 +626,8 @@
     } finally { busy("btnComplete", false); }
   };
 
-  // Hand off the new session to the app (exeed-bos-web) for post-sign-in onboarding.
-  // Tokens are passed in the URL fragment (not query) so they are not logged server-side.
+  // SEC-MW1 (B101): opens the app with a one-time code (works once, for 10 minutes), never with a sign-in key. The app
+  // swaps the code for a sign-in. Without a code, the person signs in with the email and password just chosen.
   window.goToApp = function () {
     var r = state.result;
     if (!backendAccessReady(r)) {
@@ -636,13 +636,7 @@
       msg("msgDone", "Onboarding is not available for this signup outcome.", "err");
       return;
     }
-    var frag = new URLSearchParams();
-    if (r.accessToken) frag.set("accessToken", r.accessToken);
-    if (r.refreshToken) frag.set("refreshToken", r.refreshToken);
-    if (r.tenantId) frag.set("tenantId", r.tenantId);
-    if (r.tenantCode) frag.set("tenantCode", r.tenantCode);
-    frag.set("source", "signup");
-    window.location.href = APP_BASE + "/onboarding#" + frag.toString();
+    window.location.href = APP_BASE + (r.handoverCode ? "/signup/continue#code=" + encodeURIComponent(r.handoverCode) : "/signin");
   };
   // SIGNUP-STAGING (PM 323): staging has no payments yet, so it offers pilot (TRIAL) access only.
   if (isStaging) {
