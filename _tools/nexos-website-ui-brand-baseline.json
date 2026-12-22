@@ -24,6 +24,17 @@
                             "#A12C7B"
                         ],
     "allowedHexByFile":  {
+                             "data-deletion.html":  [
+                                                        "#01696F",
+                                                        "#061614",
+                                                        "#064E53",
+                                                        "#123A3C",
+                                                        "#5E6F70",
+                                                        "#D8E7E7",
+                                                        "#EEF7F7",
+                                                        "#F7FAFA",
+                                                        "#FFFFFF"
+                                                    ],
                              "general-terms.html":  [
                                                         "#01696F",
                                                         "#061614",
