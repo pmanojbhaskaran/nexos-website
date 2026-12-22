@@ -3,6 +3,7 @@
     "generatedAt":  "2026-06-25 00:00:00",
     "repo":  "nexos-website",
     "trackedUiFiles":  [
+                           "data-deletion.html",
                            "general-terms.html",
                            "index.html",
                            "privacy-policy.html",
