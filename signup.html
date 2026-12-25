@@ -419,6 +419,43 @@
     }
   };
   window.syncCommercialIntent = window.syncCommercialCopy;
+  // ---- This browser's own open sign-ups (EMAIL-DELIVERY repair I-5) ----
+  // The API gives an open sign-up back only to the browser that sends its number along. The numbers are kept in this
+  // browser under a short mark of the details (no email address and no name), so a refresh, Back and a second tab go on
+  // with the same sign-up. Ended and finished ones are taken out; at most 10 are kept.
+  var KEPT = "nexos.signups";
+  var openSignups = {};
+  function detailsMark(p) {
+    var text = [p.email, p.legalName, p.displayName, p.businessTypeCode, p.commercialIntent, p.planCode, p.billingCycle || ""]
+      .map(function (v) { return String(v).trim().replace(/\s+/g, " ").toUpperCase(); }).join("\n");
+    var a = 5381, b = 52711;
+    for (var i = 0; i < text.length; i++) { a = (a * 33) ^ text.charCodeAt(i); b = (b * 31) ^ text.charCodeAt(i); }
+    return (a >>> 0).toString(36) + "-" + (b >>> 0).toString(36);
+  }
+  function readSignups() {
+    try {
+      var kept = JSON.parse(localStorage.getItem(KEPT) || "{}");
+      if (kept && typeof kept === "object") Object.keys(kept).forEach(function (k) { if (kept[k] && typeof kept[k].id === "string") openSignups[k] = kept[k]; });
+    } catch (e) { /* nothing kept: this page still knows its own */ }
+    Object.keys(openSignups).forEach(function (k) { if (!(openSignups[k].until > Date.now())) delete openSignups[k]; });
+    return openSignups;
+  }
+  function writeSignups() {
+    Object.keys(openSignups).sort(function (x, y) { return openSignups[y].at - openSignups[x].at; }).slice(10).forEach(function (k) { delete openSignups[k]; });
+    try { localStorage.setItem(KEPT, JSON.stringify(openSignups)); } catch (e) { /* the browser keeps nothing */ }
+  }
+  function keepSignup(mark, data) {
+    readSignups();
+    var last = Object.keys(openSignups).reduce(function (n, k) { return Math.max(n, openSignups[k].at || 0); }, 0);
+    openSignups[mark] = { id: data.signupSessionId, until: Date.parse(data.sessionExpiresAt) || Date.now() + 24 * 3600 * 1000, at: last + 1 };
+    writeSignups();
+  }
+  function dropSignup(id) {
+    readSignups();
+    Object.keys(openSignups).forEach(function (k) { if (openSignups[k].id === id) delete openSignups[k]; });
+    writeSignups();
+  }
+
   window.doInitiate = async function () {
     msg("msg1", "", "");
     var ACCOUNT_FIELDS = ["yourName", "legalName", "displayName", "brandName", "email", "phone", "commercialIntent", "planCode", "billingCycle", "businessTypeCode"];
@@ -461,11 +498,15 @@
     var brand = $("brandName").value.trim();
     if (brand) { payload.brandName = brand; payload.useBrandNameForDisplay = false; }
     payload.phone = phone;
+    var mark = detailsMark(payload);
+    var own = readSignups()[mark];
+    if (own) payload.signupSessionId = own.id;
 
     busy("btnInitiate", true);
     try {
       var data = await post("/signup/initiate", payload);
       state.sessionId = data.signupSessionId;
+      keepSignup(mark, data);
       state.email = email;
       state.phone = phone;
       $("otpEmail").textContent = email;
@@ -640,6 +681,7 @@
     busy("btnComplete", true);
     try {
       var data = await post("/signup/complete", { signupSessionId: state.sessionId, password: pw });
+      dropSignup(state.sessionId);
       show("step-done"); setDots(3);
 
       if (backendAccessReady(data)) {
