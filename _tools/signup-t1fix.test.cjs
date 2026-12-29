@@ -18,7 +18,7 @@ const FORM = {
 const TRIAL_LINE = "Your 14-day free trial starts on the day daily work opens for your company.";
 const USED = "This mobile number is already used by another NEXOS sign-in. Use a different number.";
 
-function open(over = {}) {
+function open(over = {}, search = "") {
   const boxes = {};
   const form = { ...FORM, ...over };
   const box = (id) => {
@@ -39,7 +39,7 @@ function open(over = {}) {
   const window = {
     localStorage: { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => void items.set(k, v), removeItem: (k) => void items.delete(k) },
     document: { getElementById: box, querySelectorAll: () => [], querySelector: () => null, addEventListener() {} },
-    location: { hostname: "www.nexos.co.in", search: "", href: "" }, URLSearchParams, URL, console, Date: Clock,
+    location: { hostname: "www.nexos.co.in", search, href: "" }, URLSearchParams, URL, console, Date: Clock,
     setInterval: (fn) => { timers.set(nextTimer, fn); return nextTimer++; }, clearInterval: (id) => timers.delete(id),
     fetch: async (url, o) => {
       calls.push([url.replace(/^.*\/api/, ""), JSON.parse(o.body)]);
@@ -255,4 +255,66 @@ test("the trial words: page description and the line for pilot access only", asy
   assert.equal(p.seen("trialLine"), false);
   p.box("commercialIntent").value = "TRIAL"; await p.press("syncCommercialCopy");
   assert.equal(p.seen("trialLine"), true);
+});
+
+// PM 29 Dec 2026, point 4: the invite code of the sign-up address.
+const INVITE = "Sales_2026-ab";
+const BAD_CODE = { code: "SIGNUP_INVALID_INVITE_CODE", message: "This invite code is not valid. Check the code in your email, or sign up without it." };
+
+test("invite: the code of the address goes with the start of the sign-up, exactly as it stands, and with nothing else", async () => {
+  const p = open({}, `?invite=${INVITE}`);
+  await atEmail(p);
+  assert.deepEqual([p.calls[0][0], p.calls[0][1].invite], ["/signup/initiate", INVITE]);
+  await emailOk(p, SMS);
+  await typeSms(p, { status: "PHONE_VERIFIED", phone: "9876543210" });
+  assert.ok(p.calls.length >= 4);
+  assert.ok(!JSON.stringify(p.calls.slice(1)).includes(INVITE));
+});
+
+test("invite: no code in the address, or an empty one: nothing changes", async () => {
+  for (const search of ["", "?invite=", "?plan=x"]) {
+    const p = await atEmail(open({}, search));
+    assert.deepEqual(["invite" in p.calls[0][1], p.seen("btnNoInvite")], [false, false]);
+  }
+});
+
+test("invite: the server refuses the code: its own words, and a button to go on without the code", async () => {
+  const p = open({}, "?invite=bad%20code");
+  assert.equal(p.seen("btnNoInvite"), false);
+  p.reply(BAD_CODE);
+  await p.press("doInitiate");
+  assert.deepEqual([p.step(), p.box("msg1").textContent, p.seen("btnNoInvite")], ["step-account", BAD_CODE.message, true]);
+  assert.equal(p.calls[0][1].invite, "bad code");
+  p.reply(START);
+  await p.press("goOnWithoutInvite");
+  assert.deepEqual([p.step(), "invite" in p.calls[1][1], p.seen("btnNoInvite"), p.box("msg1").textContent], ["step-otp", false, false, ""]);
+  // Back to the first step and started again: the refused code does not come back.
+  p.window.useOtherEmail(); p.box("email").value = "other@example.test"; p.reply(START);
+  await p.press("doInitiate");
+  assert.equal("invite" in p.calls[2][1], false);
+});
+
+test("invite: another refusal shows no such button, and the good code goes along again", async () => {
+  const p = open({}, `?invite=${INVITE}`);
+  p.reply({ code: "SIGNUP_INVALID_LEGAL_NAME", message: "Legal name is required (min 2 chars)" });
+  await p.press("doInitiate");
+  assert.equal(p.seen("btnNoInvite"), false);
+  p.reply(START);
+  await p.press("doInitiate");
+  assert.equal(p.calls[1][1].invite, INVITE);
+});
+
+test("invite: the code is not kept in the browser, not written to the console and not passed on in an address", async () => {
+  const p = open({}, `?invite=${INVITE}`);
+  const said = [], kept = [];
+  p.window.console = Object.fromEntries(["log", "info", "warn", "error", "debug"].map((k) => [k, (...a) => said.push(a)]));
+  const store = p.window.localStorage, set = store.setItem;
+  store.setItem = (k, v) => { kept.push(k + v); set(k, v); };
+  await atEmail(p);
+  assert.ok(kept.length > 0);
+  assert.ok(!JSON.stringify([said, kept]).includes(INVITE));
+  assert.ok(!p.window.location.href.includes(INVITE));
+  // The browser tells other sites (fonts, the API, the app) and the next page only the name of the site, never ?invite=...
+  const at = page.indexOf('<meta name="referrer" content="strict-origin">');
+  assert.ok(at > 0 && at < page.indexOf("<link "));
 });

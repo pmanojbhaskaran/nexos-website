@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Start NEXOS Access &middot; NEXOS</title>
 <meta name="description" content="Start a NEXOS pilot workspace or request commercial access for Courier &amp; Co-loader OS. Pilot access comes with a 14-day free trial. It starts on the day daily work opens for your company. Enterprise / Custom requires review.">
+<meta name="referrer" content="strict-origin">
 <link rel="icon" type="image/png" href="/public/brand/nexos-mark.png">
 <link rel="canonical" href="https://www.nexos.co.in/signup.html">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -166,6 +167,7 @@
 
       <button class="btn" id="btnInitiate" onclick="doInitiate()">Start pilot signup</button>
       <div class="msg" id="msg1"></div>
+      <button class="btn ghost hidden" id="btnNoInvite" onclick="goOnWithoutInvite()">Go on without the code</button>
       <p class="foot">Already have an account? <a href="#" onclick="goApp('/signin');return false;">Sign in</a></p>
     </section>
 
@@ -268,6 +270,10 @@
   var APP_BASE = (isLocal && params.get("app")) || (isLocal ? "http://localhost:3000" : isStaging ? "https://app-staging.nexos.co.in" : "https://app.nexos.co.in");
 
   var state = { sessionId: null, email: null, phone: null, result: null, mobileExpiresAt: 0, codeSpent: false, waitUntil: 0, waitTimer: null, emailWaitUntil: 0, emailWaitTimer: null };
+
+  // The invite code of this page's own address (?invite=...). It goes only with the start of the sign-up, exactly as it
+  // stands there; it is kept nowhere else (not in this browser, no log, no other address: see the referrer line above).
+  var inviteCode = params.get("invite") || "";
 
   window.goApp = function (path) { window.location.href = APP_BASE + (path || "/"); };
 
@@ -524,8 +530,9 @@
     writeSignups();
   }
 
+  window.goOnWithoutInvite = function () { inviteCode = ""; return doInitiate(); };
   window.doInitiate = async function () {
-    msg("msg1", "", "");
+    msg("msg1", "", ""); $("btnNoInvite").classList.add("hidden");
     var ACCOUNT_FIELDS = ["yourName", "legalName", "displayName", "brandName", "email", "phone", "commercialIntent", "planCode", "billingCycle", "businessTypeCode"];
     clearFieldErrs(ACCOUNT_FIELDS);
     var errs = [];
@@ -566,6 +573,7 @@
     var brand = $("brandName").value.trim();
     if (brand) { payload.brandName = brand; payload.useBrandNameForDisplay = false; }
     payload.phone = phone;
+    if (inviteCode) payload.invite = inviteCode;
     var mark = detailsMark(payload);
     var own = readSignups()[mark];
     if (own) payload.signupSessionId = own.id;
@@ -584,6 +592,7 @@
     } catch (e) {
       var wait = e.code === "SIGNUP_OTP_COOLDOWN" ? secondsIn(e.message) : 0;
       showErrs("msg1", [[wait ? null : fieldForCode(e.code), wait ? "Wait " + wait + (wait === 1 ? " second" : " seconds") + " before you ask for a new code." : e.message]]);
+      if (e.code === "SIGNUP_INVALID_INVITE_CODE") $("btnNoInvite").classList.remove("hidden");
     } finally { busy("btnInitiate", false); }
   };
 
