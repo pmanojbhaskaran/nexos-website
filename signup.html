@@ -177,8 +177,15 @@
       <p class="field-err" id="err-otp"></p>
 
       <button class="btn" id="btnVerify" onclick="doVerify()">Verify email</button>
-      <button class="btn ghost" id="btnResend" onclick="doResend()">Resend code</button>
+      <button class="btn ghost" id="btnResend" onclick="doResend()">Send a new code</button>
       <div class="msg" id="msg2"></div>
+
+      <!-- EMAIL-DELIVERY (B100): help words approved by the Founder, 22 Dec 2026 (J4). -->
+      <p class="hint"><strong>Did not get the code?</strong> It can take a few minutes to arrive.</p>
+      <p class="hint">1. Look in your Junk or Spam folder for an email from NEXOS with the subject "Your NEXOS sign up code".</p>
+      <p class="hint">2. Using a company email? Your company's mail filter may be holding it, and you may not be able to see it. Ask your IT team to look in quarantine for an email from <span id="otpSender">accounts@notify.nexos.co.in</span>.</p>
+      <p class="hint">3. Ask for a new code. Only the newest code works.</p>
+      <p class="hint">4. Still nothing? <a href="#" id="lnkOtherEmail" onclick="useOtherEmail();return false;">Use a different email address</a> or write to support@nexos.co.in.</p>
     </section>
 
     <!-- STEP 3: MOBILE CODE (SIGNUP-STAGING W1, PM 323/324). The company is created only after both codes are checked. -->
@@ -253,7 +260,7 @@
   var API_BASE = (isLocal && params.get("api")) || (isLocal ? "http://localhost:3001/api" : isStaging ? "https://api-staging.nexos.co.in/api" : "https://api.nexos.co.in/api");
   var APP_BASE = (isLocal && params.get("app")) || (isLocal ? "http://localhost:3000" : isStaging ? "https://app-staging.nexos.co.in" : "https://app.nexos.co.in");
 
-  var state = { sessionId: null, email: null, phone: null, result: null, mobileExpiresAt: 0, waitUntil: 0, waitTimer: null };
+  var state = { sessionId: null, email: null, phone: null, result: null, mobileExpiresAt: 0, waitUntil: 0, waitTimer: null, emailWaitUntil: 0, emailWaitTimer: null };
 
   window.goApp = function (path) { window.location.href = APP_BASE + (path || "/"); };
 
@@ -412,6 +419,43 @@
     }
   };
   window.syncCommercialIntent = window.syncCommercialCopy;
+  // ---- This browser's own open sign-ups (EMAIL-DELIVERY repair I-5) ----
+  // The API gives an open sign-up back only to the browser that sends its number along. The numbers are kept in this
+  // browser under a short mark of the details (no email address and no name), so a refresh, Back and a second tab go on
+  // with the same sign-up. Ended and finished ones are taken out; at most 10 are kept.
+  var KEPT = "nexos.signups";
+  var openSignups = {};
+  function detailsMark(p) {
+    var text = [p.email, p.legalName, p.displayName, p.businessTypeCode, p.commercialIntent, p.planCode, p.billingCycle || ""]
+      .map(function (v) { return String(v).trim().replace(/\s+/g, " ").toUpperCase(); }).join("\n");
+    var a = 5381, b = 52711;
+    for (var i = 0; i < text.length; i++) { a = (a * 33) ^ text.charCodeAt(i); b = (b * 31) ^ text.charCodeAt(i); }
+    return (a >>> 0).toString(36) + "-" + (b >>> 0).toString(36);
+  }
+  function readSignups() {
+    try {
+      var kept = JSON.parse(localStorage.getItem(KEPT) || "{}");
+      if (kept && typeof kept === "object") Object.keys(kept).forEach(function (k) { if (kept[k] && typeof kept[k].id === "string") openSignups[k] = kept[k]; });
+    } catch (e) { /* nothing kept: this page still knows its own */ }
+    Object.keys(openSignups).forEach(function (k) { if (!(openSignups[k].until > Date.now())) delete openSignups[k]; });
+    return openSignups;
+  }
+  function writeSignups() {
+    Object.keys(openSignups).sort(function (x, y) { return openSignups[y].at - openSignups[x].at; }).slice(10).forEach(function (k) { delete openSignups[k]; });
+    try { localStorage.setItem(KEPT, JSON.stringify(openSignups)); } catch (e) { /* the browser keeps nothing */ }
+  }
+  function keepSignup(mark, data) {
+    readSignups();
+    var last = Object.keys(openSignups).reduce(function (n, k) { return Math.max(n, openSignups[k].at || 0); }, 0);
+    openSignups[mark] = { id: data.signupSessionId, until: Date.parse(data.sessionExpiresAt) || Date.now() + 24 * 3600 * 1000, at: last + 1 };
+    writeSignups();
+  }
+  function dropSignup(id) {
+    readSignups();
+    Object.keys(openSignups).forEach(function (k) { if (openSignups[k].id === id) delete openSignups[k]; });
+    writeSignups();
+  }
+
   window.doInitiate = async function () {
     msg("msg1", "", "");
     var ACCOUNT_FIELDS = ["yourName", "legalName", "displayName", "brandName", "email", "phone", "commercialIntent", "planCode", "billingCycle", "businessTypeCode"];
@@ -454,15 +498,21 @@
     var brand = $("brandName").value.trim();
     if (brand) { payload.brandName = brand; payload.useBrandNameForDisplay = false; }
     payload.phone = phone;
+    var mark = detailsMark(payload);
+    var own = readSignups()[mark];
+    if (own) payload.signupSessionId = own.id;
 
     busy("btnInitiate", true);
     try {
       var data = await post("/signup/initiate", payload);
       state.sessionId = data.signupSessionId;
+      keepSignup(mark, data);
       state.email = email;
       state.phone = phone;
       $("otpEmail").textContent = email;
+      $("otp").value = ""; fieldErr("otp", ""); msg("msg2", "", "");
       show("step-otp"); setDots(2);
+      startEmailWait(data.newCodeInSeconds || 60);
     } catch (e) {
       showErrs("msg1", [[fieldForCode(e.code), e.message]]);
     } finally { busy("btnInitiate", false); }
@@ -483,13 +533,36 @@
     } finally { busy("btnVerify", false); }
   };
 
+  // ---- Email code: wait, new code, other address (EMAIL-DELIVERY, B100) ----
+  // The API keeps the limits (60 seconds, 5 codes per sign-up, 10 per address a day); the page only shows them.
+  function waitWords(left) { return "Send a new code in " + Math.floor(left / 60) + ":" + ("0" + (left % 60)).slice(-2); }
+  function stopEmailWait() { clearInterval(state.emailWaitTimer); state.emailWaitTimer = null; }
+  function emailWaitTick() {
+    var left = Math.ceil((state.emailWaitUntil - Date.now()) / 1000);
+    $("btnResend").disabled = left > 0;
+    $("btnResend").textContent = left > 0 ? waitWords(left) : "Send a new code";
+    if (left <= 0) stopEmailWait();
+  }
+  function startEmailWait(seconds) {
+    stopEmailWait();
+    state.emailWaitUntil = Date.now() + seconds * 1000;
+    state.emailWaitTimer = setInterval(emailWaitTick, 1000);
+    emailWaitTick();
+  }
+  window.useOtherEmail = function () {
+    stopEmailWait();
+    msg("msg1", "", ""); fieldErr("email", "");
+    show("step-account"); setDots(1);
+    $("email").focus();
+  };
+
   // ---- Mobile code (SIGNUP-STAGING W1) ----
   function mobileClearErrs() { msg("msgM", "", ""); clearFieldErrs(["mobileOtp", "mobileNew"]); }
   function waitTick() {
     var b = $("btnMobileResend"), b2 = $("btnMobileSendNew");
     var left = Math.ceil((state.waitUntil - Date.now()) / 1000);
     if (left > 0) {
-      var t = "Send a new code in " + Math.floor(left / 60) + ":" + ("0" + (left % 60)).slice(-2);
+      var t = waitWords(left);
       b.disabled = true; b.textContent = t; b2.disabled = true; b2.textContent = t;
     } else {
       clearInterval(state.waitTimer); state.waitTimer = null;
@@ -579,13 +652,23 @@
 
   window.doResend = async function () {
     msg("msg2", "", "");
+    fieldErr("otp", "");
     busy("btnResend", true);
     try {
-      await post("/signup/otp/resend", { signupSessionId: state.sessionId });
-      msg("msg2", "A new code has been sent.", "ok");
+      var data = await post("/signup/otp/resend", { signupSessionId: state.sessionId });
+      busy("btnResend", false);
+      $("otp").value = "";
+      msg("msg2", "We have sent a new code. Older codes no longer work.", "ok");
+      startEmailWait((data && data.newCodeInSeconds) || 60);
     } catch (e) {
+      busy("btnResend", false);
+      if (e.code === "SIGNUP_OTP_COOLDOWN") {
+        startEmailWait(parseInt((/(\d+)\s*s/.exec(e.message) || [])[1], 10) || 60);
+        return;
+      }
       msg("msg2", e.message, "err");
-    } finally { busy("btnResend", false); }
+      if (e.code === "SIGNUP_NO_MORE_EMAIL_CODES") $("btnResend").disabled = true;
+    }
   };
 
   window.doComplete = async function () {
@@ -598,6 +681,7 @@
     busy("btnComplete", true);
     try {
       var data = await post("/signup/complete", { signupSessionId: state.sessionId, password: pw });
+      dropSignup(state.sessionId);
       show("step-done"); setDots(3);
 
       if (backendAccessReady(data)) {
@@ -638,6 +722,8 @@
     }
     window.location.href = APP_BASE + (r.handoverCode ? "/signup/continue#code=" + encodeURIComponent(r.handoverCode) : "/signin");
   };
+  // EMAIL-DELIVERY (B100): the address our emails come from, for the help under the email code.
+  if (isStaging) $("otpSender").textContent = "accounts@staging.nexos.co.in";
   // SIGNUP-STAGING (PM 323): staging has no payments yet, so it offers pilot (TRIAL) access only.
   if (isStaging) {
     var paid = document.querySelector('#commercialIntent option[value="PAID"]');
