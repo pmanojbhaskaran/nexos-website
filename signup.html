@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Start NEXOS Access &middot; NEXOS</title>
-<meta name="description" content="Start a NEXOS pilot workspace or request commercial access for Courier &amp; Co-loader OS. Pilot access creates an onboarding-ready 14-day trial. Enterprise / Custom requires review.">
+<meta name="description" content="Start a NEXOS pilot workspace or request commercial access for Courier &amp; Co-loader OS. Pilot access comes with a 14-day free trial. It starts on the day daily work opens for your company. Enterprise / Custom requires review.">
 <link rel="icon" type="image/png" href="/public/brand/nexos-mark.png">
 <link rel="canonical" href="https://www.nexos.co.in/signup.html">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -60,6 +60,8 @@
   .ghost:disabled{background:transparent}
   .msg.err{display:block;background:rgba(161,44,123,.08);border:1px solid rgba(161,44,123,.3);color:var(--err)}
   .msg.ok{display:block;background:rgba(67,122,34,.08);border:1px solid rgba(67,122,34,.3);color:var(--ok)}
+  .msg.hidden{display:none}
+  h2{font-size:18px;margin:22px 0 0;letter-spacing:-.3px}
   .hint{font-size:12px;color:var(--muted);margin-top:6px}
   .foot{text-align:center;margin-top:18px;font-size:13px;color:var(--muted)}
   .hidden{display:none}
@@ -205,10 +207,13 @@
       </div>
 
       <div id="mobileChangeBlock" class="hidden">
-        <label for="mobileNew">Mobile (India) <span class="req">*</span></label>
-        <input id="mobileNew" type="tel" placeholder="9876543210" inputmode="numeric" autocomplete="tel-national">
+        <div class="msg err hidden" id="mobileUsed"></div>
+        <h2>Change mobile number</h2>
+        <label for="mobileNew">New mobile number <span class="req">*</span></label>
+        <input id="mobileNew" type="tel" placeholder="10 digits" inputmode="numeric" autocomplete="tel-national">
         <p class="field-err" id="err-mobileNew"></p>
-        <button class="btn" id="btnMobileSendNew" onclick="doMobileSendNew()">Send a new code</button>
+        <button class="btn" id="btnMobileSendNew" onclick="doMobileSendNew()">Send code</button>
+        <p class="foot"><a href="#" id="lnkBackToCode" onclick="backToCode();return false;">Back to the code</a></p>
       </div>
 
       <div id="mobileDoneBlock" class="hidden">
@@ -246,6 +251,8 @@
       <div class="msg" id="msgDone"></div>
     </section>
   </div>
+  <!-- T1-FIX (D50): pilot access only. -->
+  <p class="foot" id="trialLine">Your 14-day free trial starts on the day daily work opens for your company.</p>
 </div>
 
 <script>
@@ -260,7 +267,7 @@
   var API_BASE = (isLocal && params.get("api")) || (isLocal ? "http://localhost:3001/api" : isStaging ? "https://api-staging.nexos.co.in/api" : "https://api.nexos.co.in/api");
   var APP_BASE = (isLocal && params.get("app")) || (isLocal ? "http://localhost:3000" : isStaging ? "https://app-staging.nexos.co.in" : "https://app.nexos.co.in");
 
-  var state = { sessionId: null, email: null, phone: null, result: null, mobileExpiresAt: 0, waitUntil: 0, waitTimer: null, emailWaitUntil: 0, emailWaitTimer: null };
+  var state = { sessionId: null, email: null, phone: null, result: null, mobileExpiresAt: 0, codeSpent: false, waitUntil: 0, waitTimer: null, emailWaitUntil: 0, emailWaitTimer: null };
 
   window.goApp = function (path) { window.location.href = APP_BASE + (path || "/"); };
 
@@ -272,6 +279,8 @@
   }
   function setDots(n) { ["d1", "d2", "d3", "d4"].forEach(function (d, i) { $(d).classList.toggle("on", i < n); }); }
 
+  // T1-FIX: the errors that stand next to a button now, so one box's line can leave as soon as that box is right.
+  var shownErrs = {};
   // D40: every field error shows under its field AND at the bottom next to the button.
   function fieldErr(field, text) {
     var e = $("err-" + field), input = $(field);
@@ -284,6 +293,7 @@
     var lines = [];
     errs.forEach(function (x) { if (x[0]) fieldErr(x[0], x[1]); if (lines.indexOf(x[1]) < 0) lines.push(x[1]); });
     msg(msgId, lines.join("\n"), "err");
+    shownErrs[msgId] = errs;
     for (var i = 0; i < errs.length; i++) { if (errs[i][0] && $(errs[i][0])) { $(errs[i][0]).focus(); break; } }
   }
 
@@ -303,6 +313,7 @@
 
   // Mobile: the 10 digits only (+91 / 91 / 0 in front removed), starting 6-9, as the API keeps it.
   var MOBILE_WORDS = "Enter a valid 10-digit Indian mobile number.";
+  var EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   function mobile10(raw) {
     var d = String(raw || "").replace(/\D/g, "");
     if (d.length === 12 && d.indexOf("91") === 0) d = d.slice(2);
@@ -319,7 +330,23 @@
     checked: function (d) { return "Mobile number checked: " + maskMobile(d) + "."; },
     enterCode: "Enter the 6-digit code from the SMS."
   };
+  // Email code words (T1-FIX): the same kind of words as the mobile code.
+  var E_WORDS = {
+    wrong: function (n) { return "This code is not right. Check the email and try again. " + n + (n === 1 ? " try" : " tries") + " left."; },
+    expired: M_WORDS.expired,
+    enterCode: "Enter the 6-digit code."
+  };
+  var TOO_MANY = "Too many wrong tries with this code. Send a new code.";
+  var SENT_BEFORE = "We sent a code a moment ago. Type that code, or send a new one when the time is over.";
+  function codeWords(e, words) {
+    if (e.code === "SIGNUP_OTP_MAX_ATTEMPTS") return TOO_MANY;
+    if (e.code === "SIGNUP_NO_ACTIVE_OTP") return words.expired;
+    if (e.code !== "SIGNUP_OTP_INCORRECT") return e.message;
+    var left = parseInt((/(\d+)/.exec(e.message) || [])[1], 10);
+    return left > 0 ? words.wrong(left) : TOO_MANY;
+  }
   function msg(el, text, kind) {
+    shownErrs[el] = null;
     var m = $(el);
     m.textContent = text || "";
     m.className = "msg" + (text ? " " + kind : "");
@@ -385,6 +412,45 @@
     return null;
   }
 
+  // T1-FIX: a red line goes away as soon as its box is right, not only when the button is pressed again.
+  function six(id) { return /^\d{6}$/.test($(id).value.trim()); }
+  function oneOf(id, list) { return list.indexOf($(id).value) >= 0; }
+  var PLANS = ["STARTER_MONTHLY_E2E", "GROWTH_MONTHLY_E2E", "SCALE_MONTHLY_E2E", "ENTERPRISE_CUSTOM_E2E"];
+  var IS_RIGHT = {
+    yourName: function () { return !yourNameError($("yourName").value.trim().replace(/\s+/g, " ")); },
+    legalName: function () { return $("legalName").value.trim().length >= 2; },
+    displayName: function () { return $("displayName").value.trim().length >= 2; },
+    brandName: function () { return true; },
+    email: function () { return EMAIL_OK.test($("email").value.trim()); },
+    phone: function () { return !!mobile10($("phone").value); },
+    commercialIntent: function () { return oneOf("commercialIntent", ["TRIAL", "PAID"]); },
+    planCode: function () { return oneOf("planCode", PLANS); },
+    billingCycle: function () { return $("commercialIntent").value === "PAID" ? oneOf("billingCycle", ["MONTHLY", "ANNUAL"]) : !$("billingCycle").value; },
+    businessTypeCode: function () { return oneOf("businessTypeCode", ["COURIER", "COLOADER", "COLOADER_AND_COURIER"]); },
+    otp: function () { return six("otp"); },
+    mobileOtp: function () { return six("mobileOtp"); },
+    mobileNew: function () { return !!mobile10($("mobileNew").value); },
+    password: function () { return $("password").value.length >= 8; },
+    confirm: function () { return $("confirm").value === $("password").value; }
+  };
+  function clearWhenRight(field) {
+    if (!$(field).classList.contains("bad") || !IS_RIGHT[field]()) return;
+    fieldErr(field, "");
+    Object.keys(shownErrs).forEach(function (msgId) {
+      var before = shownErrs[msgId];
+      if (!before || !before.some(function (x) { return x[0] === field; })) return;
+      var rest = before.filter(function (x) { return x[0] !== field; });
+      var lines = rest.map(function (x) { return x[1]; }).filter(function (t, i, all) { return all.indexOf(t) === i; });
+      msg(msgId, lines.join("\n"), "err");
+      if (rest.length) shownErrs[msgId] = rest;
+    });
+  }
+  Object.keys(IS_RIGHT).forEach(function (field) {
+    function look() { clearWhenRight(field); if (field === "password") clearWhenRight("confirm"); }
+    $(field).addEventListener("input", look);
+    $(field).addEventListener("change", look);
+  });
+
   window.syncCommercialCopy = function () {
     var intent = $("commercialIntent").value;
     var plan = $("planCode").value;
@@ -395,6 +461,8 @@
       billingBlock.classList.add("hidden");
       $("billingCycle").value = "";
     }
+    clearWhenRight("billingCycle");
+    $("trialLine").classList.toggle("hidden", intent === "PAID");
     if (isReviewRequiredSelection(intent, plan)) {
       $("formTitle").textContent = "Request commercial access";
       $("formSub").textContent = "Enterprise / Custom requires founder review. Submitting does not grant workspace access or onboarding.";
@@ -469,13 +537,13 @@
     if (nameErr) errs.push(["yourName", nameErr]);
     if (legalName.length < 2) errs.push(["legalName", "Enter your company legal name."]);
     if (displayName.length < 2) errs.push(["displayName", "Enter a workspace display name."]);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errs.push(["email", "Enter a valid work email."]);
+    if (!EMAIL_OK.test(email)) errs.push(["email", "Enter a valid work email."]);
     var phone = mobile10($("phone").value);
     if (!phone) errs.push(["phone", MOBILE_WORDS]);
     var commercialIntent = $("commercialIntent").value;
     if (["TRIAL", "PAID"].indexOf(commercialIntent) < 0) errs.push(["commercialIntent", "Select pilot access or commercial subscription."]);
     var planCode = $("planCode").value;
-    if (["STARTER_MONTHLY_E2E", "GROWTH_MONTHLY_E2E", "SCALE_MONTHLY_E2E", "ENTERPRISE_CUSTOM_E2E"].indexOf(planCode) < 0) errs.push(["planCode", "Select a valid plan."]);
+    if (PLANS.indexOf(planCode) < 0) errs.push(["planCode", "Select a valid plan."]);
     var billingCycle = $("billingCycle").value;
     if (commercialIntent === "PAID" && ["MONTHLY", "ANNUAL"].indexOf(billingCycle) < 0) errs.push(["billingCycle", "Select a billing cycle for commercial subscription."]);
     if (commercialIntent === "TRIAL" && billingCycle) errs.push(["billingCycle", "Billing cycle is only required for commercial subscription."]);
@@ -514,7 +582,8 @@
       show("step-otp"); setDots(2);
       startEmailWait(data.newCodeInSeconds || 60);
     } catch (e) {
-      showErrs("msg1", [[fieldForCode(e.code), e.message]]);
+      var wait = e.code === "SIGNUP_OTP_COOLDOWN" ? secondsIn(e.message) : 0;
+      showErrs("msg1", [[wait ? null : fieldForCode(e.code), wait ? "Wait " + wait + (wait === 1 ? " second" : " seconds") + " before you ask for a new code." : e.message]]);
     } finally { busy("btnInitiate", false); }
   };
 
@@ -522,19 +591,24 @@
     msg("msg2", "", "");
     fieldErr("otp", "");
     var otp = $("otp").value.trim();
-    if (otp.length < 6) return showErrs("msg2", [["otp", "Enter the 6-digit code."]]);
+    if (!six("otp")) return showErrs("msg2", [["otp", E_WORDS.enterCode]]);
     busy("btnVerify", true);
     try {
-      await post("/signup/otp/verify", { signupSessionId: state.sessionId, otp: otp });
+      var data = await post("/signup/otp/verify", { signupSessionId: state.sessionId, otp: otp });
       show("step-mobile"); setDots(3);
-      sendMobileCode(state.phone);
+      mobileClearErrs(); showCodeBlock();
+      $("mobileSub").classList.add("hidden"); $("mobileCodesLeft").textContent = ""; $("mobileOtp").value = "";
+      // T1-FIX: a number that was checked before, in this same sign-up, needs no second SMS.
+      if (data && data.mobileChecked === true) { state.phone = mobile10(data.phone) || state.phone; showMobileDone(); }
+      else sendMobileCode(state.phone);
     } catch (e) {
-      showErrs("msg2", [["otp", e.message]]);
+      showErrs("msg2", [["otp", codeWords(e, E_WORDS)]]);
     } finally { busy("btnVerify", false); }
   };
 
   // ---- Email code: wait, new code, other address (EMAIL-DELIVERY, B100) ----
   // The API keeps the limits (60 seconds, 5 codes per sign-up, 10 per address a day); the page only shows them.
+  function secondsIn(text) { return parseInt((/(\d+)\s*s/.exec(text) || [])[1], 10) || 60; }
   function waitWords(left) { return "Send a new code in " + Math.floor(left / 60) + ":" + ("0" + (left % 60)).slice(-2); }
   function stopEmailWait() { clearInterval(state.emailWaitTimer); state.emailWaitTimer = null; }
   function emailWaitTick() {
@@ -566,7 +640,7 @@
       b.disabled = true; b.textContent = t; b2.disabled = true; b2.textContent = t;
     } else {
       clearInterval(state.waitTimer); state.waitTimer = null;
-      b.disabled = false; b.textContent = "Send a new code"; b2.disabled = false; b2.textContent = "Send a new code";
+      b.disabled = false; b.textContent = "Send a new code"; b2.disabled = false; b2.textContent = "Send code";
     }
   }
   function startWait(seconds) {
@@ -585,7 +659,7 @@
     $("btnMobileResend").disabled = true; $("btnMobileSendNew").disabled = true;
     try {
       var data = await post("/signup/phone/send-otp", { signupSessionId: state.sessionId, phone: phone, countryCode: "+91" });
-      state.phone = phone;
+      state.phone = phone; state.codeSpent = false;
       state.mobileExpiresAt = data && data.otpExpiresAt ? Date.parse(data.otpExpiresAt) : Date.now() + 10 * 60 * 1000;
       $("mobileMasked").textContent = maskMobile(phone);
       $("mobileSub").classList.remove("hidden");
@@ -598,8 +672,10 @@
     } catch (e) {
       var m = e.message;
       if (e.code === "SIGNUP_OTP_COOLDOWN") {
-        var s = parseInt((/(\d+)\s*s/.exec(m) || [])[1], 10);
-        startWait(s > 0 ? s : 60);
+        // Nothing new was sent. The code of a moment ago still counts; how long is only known to the API.
+        state.mobileExpiresAt = 0;
+        startWait(secondsIn(m));
+        msg("msgM", SENT_BEFORE, "ok");
         return;
       }
       // The API counts a code it reserved even when the SMS partner did not take it, so the wait starts again;
@@ -609,13 +685,30 @@
     }
   }
   window.doMobileResend = function () { sendMobileCode(state.phone); };
-  window.showChangeMobile = function () {
+  function showChangeBlock(usedWords) {
     mobileClearErrs();
     $("mobileCodeBlock").classList.add("hidden");
+    $("mobileDoneBlock").classList.add("hidden");
     $("mobileChangeBlock").classList.remove("hidden");
+    $("mobileUsed").textContent = usedWords || "";
+    $("mobileUsed").classList.toggle("hidden", !usedWords);
+    // The code of a number that cannot be used is spent: there is nothing to go back to until a new code is sent.
+    if (usedWords) { state.codeSpent = true; $("mobileSub").classList.add("hidden"); }
+    $("lnkBackToCode").classList.toggle("hidden", state.codeSpent);
     $("mobileNew").value = "";
+    waitTick();
     $("mobileNew").focus();
-  };
+  }
+  window.showChangeMobile = function () { showChangeBlock(""); };
+  window.backToCode = function () { mobileClearErrs(); showCodeBlock(); $("mobileOtp").focus(); };
+  function showMobileDone() {
+    $("mobileCodeBlock").classList.add("hidden");
+    $("mobileChangeBlock").classList.add("hidden");
+    $("mobileSub").classList.add("hidden");
+    $("mobileChecked").textContent = M_WORDS.checked(state.phone);
+    $("mobileDoneBlock").classList.remove("hidden");
+    $("btnMobileContinue").focus();
+  }
   window.doMobileSendNew = function () {
     mobileClearErrs();
     var p = mobile10($("mobileNew").value);
@@ -630,22 +723,10 @@
     busy("btnMobileVerify", true);
     try {
       await post("/signup/phone/verify", { signupSessionId: state.sessionId, otp: otp });
-      if (state.waitTimer) { clearInterval(state.waitTimer); state.waitTimer = null; }
-      $("mobileCodeBlock").classList.add("hidden");
-      $("mobileChangeBlock").classList.add("hidden");
-      $("mobileSub").classList.add("hidden");
-      $("mobileChecked").textContent = M_WORDS.checked(state.phone);
-      $("mobileDoneBlock").classList.remove("hidden");
-      $("btnMobileContinue").focus();
+      showMobileDone();
     } catch (e) {
-      var words = e.message;
-      if (e.code === "SIGNUP_OTP_INCORRECT") {
-        var left = parseInt((/(\d+)/.exec(e.message) || [])[1], 10);
-        words = left > 0 ? M_WORDS.wrong(left) : M_WORDS.expired;
-      } else if (e.code === "SIGNUP_NO_ACTIVE_OTP" || e.code === "SIGNUP_OTP_MAX_ATTEMPTS") {
-        words = M_WORDS.expired;
-      }
-      showErrs("msgM", [["mobileOtp", words]]);
+      if (e.code === "SIGNUP_MOBILE_USED") return showChangeBlock(e.message);
+      showErrs("msgM", [["mobileOtp", codeWords(e, M_WORDS)]]);
     } finally { busy("btnMobileVerify", false); }
   };
   window.goPassword = function () { show("step-password"); setDots(4); $("password").focus(); };
@@ -663,7 +744,7 @@
     } catch (e) {
       busy("btnResend", false);
       if (e.code === "SIGNUP_OTP_COOLDOWN") {
-        startEmailWait(parseInt((/(\d+)\s*s/.exec(e.message) || [])[1], 10) || 60);
+        startEmailWait(secondsIn(e.message));
         return;
       }
       msg("msg2", e.message, "err");
@@ -682,7 +763,7 @@
     try {
       var data = await post("/signup/complete", { signupSessionId: state.sessionId, password: pw });
       dropSignup(state.sessionId);
-      show("step-done"); setDots(3);
+      show("step-done"); setDots(4);
 
       if (backendAccessReady(data)) {
         state.result = data;
@@ -706,6 +787,8 @@
         }
       }
     } catch (e) {
+      // T1-FIX: another sign-in took the number after it was checked here. A new number can be given.
+      if (e.code === "SIGNUP_MOBILE_USED") { show("step-mobile"); setDots(3); return showChangeBlock(e.message); }
       msg("msg3", e.message, "err");
     } finally { busy("btnComplete", false); }
   };
