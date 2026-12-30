@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { webcrypto } = require("node:crypto");
 
 const page = fs.readFileSync(path.join(__dirname, "..", "signup.html"), "utf8");
 const script = page.match(/<script>\s*([\s\S]*?)<\/script>/)[1];
@@ -23,10 +24,11 @@ async function finish(hostname, answer) {
     classList: { add: (c) => box(id).hidden.add(c), remove: (c) => box(id).hidden.delete(c), toggle: () => undefined, contains: (c) => box(id).hidden.has(c) },
     setAttribute() {}, removeAttribute() {}, addEventListener() {}, focus() {}, appendChild() {}, querySelectorAll: () => [], querySelector: () => null,
   });
-  const location = { hostname, search: "", href: "" };
+  // CHANGED 30 Dec 2026 (SIGNOUT-2 point 7): the app opens in place of the sign-up page (replace), so Back does not find it.
+  const location = { hostname, search: "", href: "", replace: (to) => { location.href = to; } };
   const document = { getElementById: box, querySelectorAll: () => [], querySelector: () => null, addEventListener() {}, createElement: () => box("made") };
   const reply = { ok: true, status: 201, json: async () => ({ data: answer }), text: async () => JSON.stringify({ data: answer }) };
-  const window = { document, location, URLSearchParams, URL, console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, scrollTo() {}, addEventListener() {}, fetch: async () => reply };
+  const window = { document, location, URLSearchParams, URL, console, crypto: webcrypto, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, scrollTo() {}, addEventListener() {}, fetch: async () => reply };
   window.window = window; // as in a browser: the page's own window is where its names live
   vm.runInNewContext(script, window);
   await window.doComplete();

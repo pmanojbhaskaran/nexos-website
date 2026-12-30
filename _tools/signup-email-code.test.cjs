@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { webcrypto } = require("node:crypto");
 
 const page = fs.readFileSync(path.join(__dirname, "..", "signup.html"), "utf8");
 const script = page.match(/<script>\s*([\s\S]*?)<\/script>/)[1];
@@ -36,7 +37,7 @@ function open(hostname = "www.nexos.co.in", kept = browser()) {
   const window = {
     localStorage: kept,
     document: { getElementById: box, querySelectorAll: () => [], querySelector: () => null, addEventListener() {}, createElement: () => box("made") },
-    location: { hostname, search: "", href: "" }, URLSearchParams, URL, console, Date: Clock, setTimeout, clearTimeout,
+    location: { hostname, search: "", href: "" }, URLSearchParams, URL, console, crypto: webcrypto, addEventListener() {}, Date: Clock, setTimeout, clearTimeout,
     setInterval: (fn) => { timers.set(nextTimer, fn); return nextTimer++; }, clearInterval: (id) => timers.delete(id),
     fetch: async (url, o) => {
       calls.push([url.replace(/^.*\/api/, ""), JSON.parse(o.body)]);
@@ -153,33 +154,38 @@ test("the sender address shown is the site's own", () => {
   assert.equal(open("www.nexos.co.in").box("otpSender").textContent, ""); // untouched: the page's own text, live address
 });
 
-// ---- Repair I-5 (25 Dec 2026): the API gives an open sign-up back only to the browser that sends its number along ----
+// ---- Repair I-5 (25 Dec 2026): the API gives an open sign-up back only to the browser that started it ----
+// CHANGED 30 Dec 2026 (SIGNOUT-2 point 5): the browser proves it with an own random key (browserKey) instead of the number of
+// the sign-up. So the first start sends a key too, and "the same sign-up" means the same key.
 const until = (hours) => new Date(1_000_000 + hours * 3_600_000).toISOString();
 const started = (id, hours = 24) => ({ signupSessionId: id, newCodeInSeconds: 60, sessionExpiresAt: until(hours) });
-const sentNumber = (p) => p.calls.filter((c) => c[0] === "/signup/initiate").at(-1)[1].signupSessionId;
+const starts = (p) => p.calls.filter((c) => c[0] === "/signup/initiate").map((c) => c[1].browserKey);
+const sentKey = (p) => starts(p).at(-1);
 
-test("the first time no number is sent; after a refresh, in a second tab and after Back the same browser sends it", async () => {
+test("after a refresh, in a second tab and after Back the same browser sends the key of the first time", async () => {
   const kept = browser();
   const p = open(undefined, kept);
   await toEmailStep(p, started("s-1"));
-  assert.equal("signupSessionId" in p.calls[0][1], false);
+  const first = sentKey(p);
+  assert.match(first, /^[A-Za-z0-9_-]{43}$/);
   for (const again of [open(undefined, kept), open(undefined, kept)]) {
     await toEmailStep(again, started("s-1"));
-    assert.equal(sentNumber(again), "s-1");
+    assert.equal(sentKey(again), first);
   }
   p.window.useOtherEmail(); // back to step 1, nothing changed
   await toEmailStep(p, started("s-1"));
-  assert.equal(sentNumber(p), "s-1");
+  assert.equal(sentKey(p), first);
 });
 
 test("capitals and double spaces are the same details", async () => {
   const kept = browser();
-  await toEmailStep(open(undefined, kept), started("s-1"));
+  const before = open(undefined, kept);
+  await toEmailStep(before, started("s-1"));
   const p = open(undefined, kept);
   p.box("legalName").value = " abc  pvt ltd ";
   p.box("email").value = "Asha@Example.test";
   await toEmailStep(p, started("s-1"));
-  assert.equal(sentNumber(p), "s-1");
+  assert.equal(sentKey(p), sentKey(before));
 });
 
 test("another address or other details: a new sign-up; back to the first ones: the first sign-up is still there", async () => {
@@ -190,51 +196,55 @@ test("another address or other details: a new sign-up; back to the first ones: t
     const before = p.box(field).value;
     p.box(field).value = value;
     await toEmailStep(p, started(`s-${field}`));
-    assert.equal(sentNumber(p), undefined, field);
+    assert.equal(starts(p).indexOf(sentKey(p)), starts(p).length - 1, field); // a key not sent before
     p.box(field).value = before;
   }
   await toEmailStep(p, started("s-1"));
-  assert.equal(sentNumber(p), "s-1");
+  assert.equal(sentKey(p), starts(p)[0]);
 });
 
-test("another browser has no number", async () => {
-  await toEmailStep(open(), started("s-1"));
-  const p = open();
-  await toEmailStep(p, started("s-2"));
-  assert.equal(sentNumber(p), undefined);
+test("another browser has another key", async () => {
+  const a = open(), b = open();
+  await toEmailStep(a, started("s-1"));
+  await toEmailStep(b, started("s-2"));
+  assert.notEqual(sentKey(a), sentKey(b));
 });
 
-test("the API gave a new sign-up: from then on the new number is sent", async () => {
+test("the API gave a new sign-up: from then on the page works with the new number", async () => {
   const kept = browser();
   await toEmailStep(open(undefined, kept), started("s-1"));
-  await toEmailStep(open(undefined, kept), started("s-2"));
   const p = open(undefined, kept);
   await toEmailStep(p, started("s-2"));
-  assert.equal(sentNumber(p), "s-2");
+  p.pass(60);
+  p.reply({ newCodeInSeconds: 60 });
+  await p.window.doResend();
+  assert.deepEqual(p.calls.at(-1)[1], { signupSessionId: "s-2" });
 });
 
 test("a sign-up that ended or is finished is not kept; at most 10 are kept; no email address or name in the storage", async () => {
   const kept = browser();
-  await toEmailStep(open(undefined, kept), started("s-old", -1));
+  const old = open(undefined, kept);
+  await toEmailStep(old, started("s-old", -1));
   const p = open(undefined, kept);
   await toEmailStep(p, started("s-1"));
-  assert.equal(sentNumber(p), undefined);
+  assert.notEqual(sentKey(p), sentKey(old));
   for (let i = 0; i < 12; i++) { p.box("email").value = `asha${i}@example.test`; await toEmailStep(p, started(`s-many-${i}`)); }
   const text = JSON.stringify([...kept.items]);
-  assert.equal(text.split("s-many-").length - 1, 10);
+  const many = starts(p).slice(1);
+  assert.equal(many.filter((key) => text.includes(key)).length, 10);
   assert.doesNotMatch(text, /asha|example|abc/i);
   p.box("password").value = p.box("confirm").value = "made-up-pass";
   p.reply({ signupOutcome: "REVIEW_PENDING" });
   await p.window.doComplete();
-  assert.equal(JSON.stringify([...kept.items]).includes("s-many-11"), false);
-  assert.equal(JSON.stringify([...kept.items]).includes("s-many-10"), true);
+  assert.equal(JSON.stringify([...kept.items]).includes(many[11]), false);
+  assert.equal(JSON.stringify([...kept.items]).includes(many[10]), true);
 });
 
 test("a browser that keeps nothing, or a broken entry: the sign-up still works", async () => {
   const p = open(undefined, browser(true));
   await toEmailStep(p, started("s-1"));
   await toEmailStep(p, started("s-1"));
-  assert.equal(sentNumber(p), "s-1"); // the open page itself still knows it
+  assert.equal(sentKey(p), starts(p)[0]); // the open page itself still knows it
   for (const broken of ["not json", "null", "[]", '{"x":1}']) {
     const kept = browser();
     await toEmailStep(open(undefined, kept), started("s-1"));

@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { webcrypto } = require("node:crypto");
 
 const page = fs.readFileSync(path.join(__dirname, "..", "signup.html"), "utf8");
 const script = page.match(/<script>\s*([\s\S]*?)<\/script>/)[1];
@@ -39,7 +40,7 @@ function open(over = {}, search = "") {
   const window = {
     localStorage: { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => void items.set(k, v), removeItem: (k) => void items.delete(k) },
     document: { getElementById: box, querySelectorAll: () => [], querySelector: () => null, addEventListener() {} },
-    location: { hostname: "www.nexos.co.in", search, href: "" }, URLSearchParams, URL, console, Date: Clock,
+    location: { hostname: "www.nexos.co.in", search, href: "" }, URLSearchParams, URL, console, crypto: webcrypto, addEventListener() {}, Date: Clock,
     setInterval: (fn) => { timers.set(nextTimer, fn); return nextTimer++; }, clearInterval: (id) => timers.delete(id),
     fetch: async (url, o) => {
       calls.push([url.replace(/^.*\/api/, ""), JSON.parse(o.body)]);

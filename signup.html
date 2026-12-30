@@ -242,6 +242,7 @@
 
       <button class="btn" id="btnComplete" onclick="doComplete()">Create my workspace</button>
       <div class="msg" id="msg3"></div>
+      <button class="btn ghost hidden" id="btnStartAgain" onclick="startAgain()">Start again</button>
     </section>
 
     <!-- STEP 5: DONE -->
@@ -269,7 +270,8 @@
   var API_BASE = (isLocal && params.get("api")) || (isLocal ? "http://localhost:3001/api" : isStaging ? "https://api-staging.nexos.co.in/api" : "https://api.nexos.co.in/api");
   var APP_BASE = (isLocal && params.get("app")) || (isLocal ? "http://localhost:3000" : isStaging ? "https://app-staging.nexos.co.in" : "https://app.nexos.co.in");
 
-  var state = { sessionId: null, email: null, phone: null, result: null, mobileExpiresAt: 0, codeSpent: false, waitUntil: 0, waitTimer: null, emailWaitUntil: 0, emailWaitTimer: null };
+  function freshState() { return { sessionId: null, browserKey: null, email: null, phone: null, result: null, mobileExpiresAt: 0, codeSpent: false, waitUntil: 0, waitTimer: null, emailWaitUntil: 0, emailWaitTimer: null }; }
+  var state = freshState();
 
   // The invite code of this page's own address (?invite=...). It goes only with the start of the sign-up, exactly as it
   // stands there; it is kept nowhere else (not in this browser, no log, no other address: see the referrer line above).
@@ -343,6 +345,7 @@
     enterCode: "Enter the 6-digit code."
   };
   var TOO_MANY = "Too many wrong tries with this code. Send a new code.";
+  var OTHER_BROWSER = "This sign-up was started in another browser. Please start again here."; // SIGNOUT-2, screen 8
   var SENT_BEFORE = "We sent a code a moment ago. Type that code, or send a new one when the time is over.";
   function codeWords(e, words) {
     if (e.code === "SIGNUP_OTP_MAX_ATTEMPTS") return TOO_MANY;
@@ -493,12 +496,18 @@
     }
   };
   window.syncCommercialIntent = window.syncCommercialCopy;
-  // ---- This browser's own open sign-ups (EMAIL-DELIVERY repair I-5) ----
-  // The API gives an open sign-up back only to the browser that sends its number along. The numbers are kept in this
-  // browser under a short mark of the details (no email address and no name), so a refresh, Back and a second tab go on
-  // with the same sign-up. Ended and finished ones are taken out; at most 10 are kept.
+  // ---- This browser's own open sign-ups (EMAIL-DELIVERY repair I-5; SIGNOUT-2 point 5) ----
+  // The API gives an open sign-up back, and finishes it, only for the browser that sends its key along: 43 random letters
+  // made here when the sign-up starts. The keys are kept in this browser under a short mark of the details (no email
+  // address, no name, and no longer the number of the sign-up), so a refresh, Back and a second tab go on with the same
+  // sign-up. Ended and finished ones are taken out; at most 10 are kept.
   var KEPT = "nexos.signups";
   var openSignups = {};
+  function newBrowserKey() {
+    var letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", bytes = crypto.getRandomValues(new Uint8Array(43)), key = "";
+    for (var i = 0; i < bytes.length; i++) key += letters.charAt(bytes[i] & 63);
+    return key;
+  }
   function detailsMark(p) {
     var text = [p.email, p.legalName, p.displayName, p.businessTypeCode, p.commercialIntent, p.planCode, p.billingCycle || ""]
       .map(function (v) { return String(v).trim().replace(/\s+/g, " ").toUpperCase(); }).join("\n");
@@ -509,7 +518,7 @@
   function readSignups() {
     try {
       var kept = JSON.parse(localStorage.getItem(KEPT) || "{}");
-      if (kept && typeof kept === "object") Object.keys(kept).forEach(function (k) { if (kept[k] && typeof kept[k].id === "string") openSignups[k] = kept[k]; });
+      if (kept && typeof kept === "object") Object.keys(kept).forEach(function (k) { if (kept[k] && typeof kept[k].key === "string") openSignups[k] = kept[k]; });
     } catch (e) { /* nothing kept: this page still knows its own */ }
     Object.keys(openSignups).forEach(function (k) { if (!(openSignups[k].until > Date.now())) delete openSignups[k]; });
     return openSignups;
@@ -518,17 +527,55 @@
     Object.keys(openSignups).sort(function (x, y) { return openSignups[y].at - openSignups[x].at; }).slice(10).forEach(function (k) { delete openSignups[k]; });
     try { localStorage.setItem(KEPT, JSON.stringify(openSignups)); } catch (e) { /* the browser keeps nothing */ }
   }
-  function keepSignup(mark, data) {
+  function keepSignup(mark, key, data) {
     readSignups();
     var last = Object.keys(openSignups).reduce(function (n, k) { return Math.max(n, openSignups[k].at || 0); }, 0);
-    openSignups[mark] = { id: data.signupSessionId, until: Date.parse(data.sessionExpiresAt) || Date.now() + 24 * 3600 * 1000, at: last + 1 };
+    openSignups[mark] = { key: key, until: Date.parse(data.sessionExpiresAt) || Date.now() + 24 * 3600 * 1000, at: last + 1 };
     writeSignups();
   }
-  function dropSignup(id) {
+  function dropSignup(key) {
     readSignups();
-    Object.keys(openSignups).forEach(function (k) { if (openSignups[k].id === id) delete openSignups[k]; });
+    Object.keys(openSignups).forEach(function (k) { if (openSignups[k].key === key) delete openSignups[k]; });
     writeSignups();
   }
+
+  // ---- The key on its way to the app (SIGNOUT-2 point 5) ----
+  // A cookie that only the app's page /signup/continue gets, for 15 minutes. Staging and live share the address
+  // nexos.co.in, so each has its own name; a laptop has a third one. Any other address sets none: the person signs in.
+  // The app reads the same three names (nexos-courier-web, src/lib/auth/signup-browser-cookie.ts).
+  var COOKIE = { "www.nexos.co.in": "nexos_signup_browser", "nexos.co.in": "nexos_signup_browser", "staging.nexos.co.in": "nexos_signup_browser_staging", "localhost": "nexos_signup_browser_local" };
+  function handKeyToApp(key) {
+    var name = COOKIE[location.hostname];
+    if (!name) return;
+    document.cookie = name + "=" + key + "; Path=/signup/continue; Max-Age=900; SameSite=Strict" + (location.hostname === "localhost" ? "" : "; Domain=nexos.co.in; Secure");
+  }
+
+  // ---- Nothing of a finished sign-up stays on this page (SIGNOUT-2 point 7, D152) ----
+  var EMPTY = {
+    yourName: "", legalName: "", displayName: "", brandName: "", email: "", phone: "", msmeBand: "MSME_MICRO", commercialIntent: "TRIAL",
+    planCode: "SCALE_MONTHLY_E2E", billingCycle: "", businessTypeCode: "", otp: "", mobileOtp: "", mobileNew: "", password: "", confirm: ""
+  };
+  function emptyBoxes() {
+    Object.keys(EMPTY).forEach(function (id) { $(id).value = EMPTY[id]; if (IS_RIGHT[id]) fieldErr(id, ""); });
+    syncCommercialCopy();
+  }
+  function forgetAll() {
+    clearInterval(state.waitTimer); clearInterval(state.emailWaitTimer);
+    state = freshState();
+    emptyBoxes();
+    ["msg1", "msg2", "msgM", "msg3", "msgDone"].forEach(function (id) { msg(id, "", ""); });
+    ["otpEmail", "mobileMasked", "mobileChecked", "mobileUsed", "mobileCodesLeft"].forEach(function (id) { $(id).textContent = ""; });
+    ["btnStartAgain", "btnNoInvite", "btnGo"].forEach(function (id) { $(id).classList.add("hidden"); });
+    $("btnGo").disabled = true;
+    show("step-account"); setDots(1);
+  }
+  window.startAgain = function () { dropSignup(state.browserKey); forgetAll(); };
+  // The app was opened from this tab and the browser still brings the page back, perhaps with its boxes filled in again.
+  var OPENED = "nexos.signup.opened";
+  window.addEventListener("pageshow", function () {
+    try { if (!sessionStorage.getItem(OPENED)) return; sessionStorage.removeItem(OPENED); } catch (e) { return; }
+    forgetAll();
+  });
 
   window.goOnWithoutInvite = function () { inviteCode = ""; return doInitiate(); };
   window.doInitiate = async function () {
@@ -576,13 +623,14 @@
     if (inviteCode) payload.invite = inviteCode;
     var mark = detailsMark(payload);
     var own = readSignups()[mark];
-    if (own) payload.signupSessionId = own.id;
+    payload.browserKey = own ? own.key : newBrowserKey();
 
     busy("btnInitiate", true);
     try {
       var data = await post("/signup/initiate", payload);
       state.sessionId = data.signupSessionId;
-      keepSignup(mark, data);
+      state.browserKey = payload.browserKey;
+      keepSignup(mark, payload.browserKey, data);
       state.email = email;
       state.phone = phone;
       $("otpEmail").textContent = email;
@@ -762,7 +810,7 @@
   };
 
   window.doComplete = async function () {
-    msg("msg3", "", "");
+    msg("msg3", "", ""); $("btnStartAgain").classList.add("hidden");
     clearFieldErrs(["password", "confirm"]);
     var pw = $("password").value;
     var cf = $("confirm").value;
@@ -770,12 +818,14 @@
     if (pw !== cf) return showErrs("msg3", [["confirm", "Passwords do not match."]]);
     busy("btnComplete", true);
     try {
-      var data = await post("/signup/complete", { signupSessionId: state.sessionId, password: pw });
-      dropSignup(state.sessionId);
+      var data = await post("/signup/complete", { signupSessionId: state.sessionId, password: pw, browserKey: state.browserKey });
+      dropSignup(state.browserKey);
+      emptyBoxes();
       show("step-done"); setDots(4);
 
       if (backendAccessReady(data)) {
         state.result = data;
+        if (data.handoverCode) handKeyToApp(state.browserKey);
         $("doneTitle").textContent = "Workspace created";
         $("doneSub").textContent = "Your workspace is ready. Continue to finish onboarding.";
         $("btnGo").classList.remove("hidden");
@@ -798,7 +848,8 @@
     } catch (e) {
       // T1-FIX: another sign-in took the number after it was checked here. A new number can be given.
       if (e.code === "SIGNUP_MOBILE_USED") { show("step-mobile"); setDots(3); return showChangeBlock(e.message); }
-      msg("msg3", e.message, "err");
+      if (e.code === "SIGNUP_OTHER_BROWSER") $("btnStartAgain").classList.remove("hidden");
+      msg("msg3", e.code === "SIGNUP_OTHER_BROWSER" ? OTHER_BROWSER : e.message, "err");
     } finally { busy("btnComplete", false); }
   };
 
@@ -812,7 +863,10 @@
       msg("msgDone", "Onboarding is not available for this signup outcome.", "err");
       return;
     }
-    window.location.href = APP_BASE + (r.handoverCode ? "/signup/continue#code=" + encodeURIComponent(r.handoverCode) : "/signin");
+    // SIGNOUT-2 point 7: this page is emptied first and leaves the history, so Back does not find the sign-up.
+    forgetAll();
+    try { sessionStorage.setItem(OPENED, "1"); } catch (e) { /* the page is empty all the same */ }
+    window.location.replace(APP_BASE + (r.handoverCode ? "/signup/continue#code=" + encodeURIComponent(r.handoverCode) : "/signin"));
   };
   // EMAIL-DELIVERY (B100): the address our emails come from, for the help under the email code.
   if (isStaging) $("otpSender").textContent = "accounts@staging.nexos.co.in";
