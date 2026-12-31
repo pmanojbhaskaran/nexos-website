@@ -94,7 +94,8 @@ test("a new code: the words, the old code cleared, the wait starts again", async
   p.box("otp").value = "111111";
   p.reply({ signupSessionId: "s-1", newCodeInSeconds: 60 });
   await p.window.doResend();
-  assert.deepEqual(p.calls.at(-1), ["/signup/otp/resend", { signupSessionId: "s-1" }]);
+  // CHANGED 31 Dec 2026 (SIGNUP-KEY): the code steps send the key of this browser too.
+  assert.deepEqual(p.calls.at(-1), ["/signup/otp/resend", { signupSessionId: "s-1", browserKey: sentKey(p) }]);
   assert.equal(p.box("msg2").textContent, "We have sent a new code. Older codes no longer work.");
   assert.equal(p.box("otp").value, "");
   assert.deepEqual([p.box("btnResend").disabled, p.box("btnResend").textContent], [true, "Send a new code in 1:00"]);
@@ -218,7 +219,7 @@ test("the API gave a new sign-up: from then on the page works with the new numbe
   p.pass(60);
   p.reply({ newCodeInSeconds: 60 });
   await p.window.doResend();
-  assert.deepEqual(p.calls.at(-1)[1], { signupSessionId: "s-2" });
+  assert.deepEqual(p.calls.at(-1)[1], { signupSessionId: "s-2", browserKey: sentKey(p) });
 });
 
 test("a sign-up that ended or is finished is not kept; at most 10 are kept; no email address or name in the storage", async () => {

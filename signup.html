@@ -183,6 +183,7 @@
       <button class="btn" id="btnVerify" onclick="doVerify()">Verify email</button>
       <button class="btn ghost" id="btnResend" onclick="doResend()">Send a new code</button>
       <div class="msg" id="msg2"></div>
+      <button class="btn ghost hidden" id="btnStartAgainEmail" onclick="startAgain()">Start again</button>
 
       <!-- EMAIL-DELIVERY (B100): help words approved by the Founder, 22 Dec 2026 (J4). -->
       <p class="hint"><strong>Did not get the code?</strong> It can take a few minutes to arrive.</p>
@@ -225,6 +226,7 @@
 
       <p class="hint">The company is created only after both your email and your mobile number are checked.</p>
       <div class="msg" id="msgM"></div>
+      <button class="btn ghost hidden" id="btnStartAgainMobile" onclick="startAgain()">Start again</button>
     </section>
 
     <!-- STEP 4: PASSWORD -->
@@ -354,11 +356,21 @@
     var left = parseInt((/(\d+)/.exec(e.message) || [])[1], 10);
     return left > 0 ? words.wrong(left) : TOO_MANY;
   }
+  // SIGNUP-KEY: each step that asks for the key of this browser has its own Start again button; it goes with its message.
+  var AGAIN = { msg2: "btnStartAgainEmail", msgM: "btnStartAgainMobile", msg3: "btnStartAgain" };
   function msg(el, text, kind) {
     shownErrs[el] = null;
+    if (AGAIN[el]) $(AGAIN[el]).classList.add("hidden");
     var m = $(el);
     m.textContent = text || "";
     m.className = "msg" + (text ? " " + kind : "");
+  }
+  // The API says that this sign-up is not of this browser: the words of screen 8 and the button that starts again.
+  function otherBrowser(e, el) {
+    if (e.code !== "SIGNUP_OTHER_BROWSER") return false;
+    msg(el, OTHER_BROWSER, "err");
+    $(AGAIN[el]).classList.remove("hidden");
+    return true;
   }
   function busy(btn, on, label) {
     var b = $(btn);
@@ -497,8 +509,8 @@
   };
   window.syncCommercialIntent = window.syncCommercialCopy;
   // ---- This browser's own open sign-ups (EMAIL-DELIVERY repair I-5; SIGNOUT-2 point 5) ----
-  // The API gives an open sign-up back, and finishes it, only for the browser that sends its key along: 43 random letters
-  // made here when the sign-up starts. The keys are kept in this browser under a short mark of the details (no email
+  // The API gives an open sign-up back, checks its codes and finishes it only for the browser that sends its key along: 43
+  // random letters made here when the sign-up starts. The keys are kept in this browser under a short mark of the details (no email
   // address, no name, and no longer the number of the sign-up), so a refresh, Back and a second tab go on with the same
   // sign-up. Ended and finished ones are taken out; at most 10 are kept.
   var KEPT = "nexos.signups";
@@ -565,7 +577,7 @@
     emptyBoxes();
     ["msg1", "msg2", "msgM", "msg3", "msgDone"].forEach(function (id) { msg(id, "", ""); });
     ["otpEmail", "mobileMasked", "mobileChecked", "mobileUsed", "mobileCodesLeft"].forEach(function (id) { $(id).textContent = ""; });
-    ["btnStartAgain", "btnNoInvite", "btnGo"].forEach(function (id) { $(id).classList.add("hidden"); });
+    ["btnNoInvite", "btnGo"].forEach(function (id) { $(id).classList.add("hidden"); });
     $("btnGo").disabled = true;
     show("step-account"); setDots(1);
   }
@@ -651,7 +663,7 @@
     if (!six("otp")) return showErrs("msg2", [["otp", E_WORDS.enterCode]]);
     busy("btnVerify", true);
     try {
-      var data = await post("/signup/otp/verify", { signupSessionId: state.sessionId, otp: otp });
+      var data = await post("/signup/otp/verify", { signupSessionId: state.sessionId, otp: otp, browserKey: state.browserKey });
       show("step-mobile"); setDots(3);
       mobileClearErrs(); showCodeBlock();
       $("mobileSub").classList.add("hidden"); $("mobileCodesLeft").textContent = ""; $("mobileOtp").value = "";
@@ -659,6 +671,7 @@
       if (data && data.mobileChecked === true) { state.phone = mobile10(data.phone) || state.phone; showMobileDone(); }
       else sendMobileCode(state.phone);
     } catch (e) {
+      if (otherBrowser(e, "msg2")) return;
       showErrs("msg2", [["otp", codeWords(e, E_WORDS)]]);
     } finally { busy("btnVerify", false); }
   };
@@ -715,7 +728,7 @@
     mobileClearErrs();
     $("btnMobileResend").disabled = true; $("btnMobileSendNew").disabled = true;
     try {
-      var data = await post("/signup/phone/send-otp", { signupSessionId: state.sessionId, phone: phone, countryCode: "+91" });
+      var data = await post("/signup/phone/send-otp", { signupSessionId: state.sessionId, phone: phone, countryCode: "+91", browserKey: state.browserKey });
       state.phone = phone; state.codeSpent = false;
       state.mobileExpiresAt = data && data.otpExpiresAt ? Date.parse(data.otpExpiresAt) : Date.now() + 10 * 60 * 1000;
       $("mobileMasked").textContent = maskMobile(phone);
@@ -738,6 +751,7 @@
       // The API counts a code it reserved even when the SMS partner did not take it, so the wait starts again;
       // with SMS switched off nothing was reserved, so no wait.
       if (e.code === "SIGNUP_SMS_NOT_SENT") startWait(60); else waitTick();
+      if (otherBrowser(e, "msgM")) return;
       showErrs("msgM", [[errField || null, m]]);
     }
   }
@@ -779,10 +793,11 @@
     if (state.mobileExpiresAt && Date.now() > state.mobileExpiresAt) return showErrs("msgM", [["mobileOtp", M_WORDS.expired]]);
     busy("btnMobileVerify", true);
     try {
-      await post("/signup/phone/verify", { signupSessionId: state.sessionId, otp: otp });
+      await post("/signup/phone/verify", { signupSessionId: state.sessionId, otp: otp, browserKey: state.browserKey });
       showMobileDone();
     } catch (e) {
       if (e.code === "SIGNUP_MOBILE_USED") return showChangeBlock(e.message);
+      if (otherBrowser(e, "msgM")) return;
       showErrs("msgM", [["mobileOtp", codeWords(e, M_WORDS)]]);
     } finally { busy("btnMobileVerify", false); }
   };
@@ -793,7 +808,7 @@
     fieldErr("otp", "");
     busy("btnResend", true);
     try {
-      var data = await post("/signup/otp/resend", { signupSessionId: state.sessionId });
+      var data = await post("/signup/otp/resend", { signupSessionId: state.sessionId, browserKey: state.browserKey });
       busy("btnResend", false);
       $("otp").value = "";
       msg("msg2", "We have sent a new code. Older codes no longer work.", "ok");
@@ -804,13 +819,14 @@
         startEmailWait(secondsIn(e.message));
         return;
       }
+      if (otherBrowser(e, "msg2")) return;
       msg("msg2", e.message, "err");
       if (e.code === "SIGNUP_NO_MORE_EMAIL_CODES") $("btnResend").disabled = true;
     }
   };
 
   window.doComplete = async function () {
-    msg("msg3", "", ""); $("btnStartAgain").classList.add("hidden");
+    msg("msg3", "", "");
     clearFieldErrs(["password", "confirm"]);
     var pw = $("password").value;
     var cf = $("confirm").value;
@@ -848,8 +864,8 @@
     } catch (e) {
       // T1-FIX: another sign-in took the number after it was checked here. A new number can be given.
       if (e.code === "SIGNUP_MOBILE_USED") { show("step-mobile"); setDots(3); return showChangeBlock(e.message); }
-      if (e.code === "SIGNUP_OTHER_BROWSER") $("btnStartAgain").classList.remove("hidden");
-      msg("msg3", e.code === "SIGNUP_OTHER_BROWSER" ? OTHER_BROWSER : e.message, "err");
+      if (otherBrowser(e, "msg3")) return;
+      msg("msg3", e.message, "err");
     } finally { busy("btnComplete", false); }
   };
 
